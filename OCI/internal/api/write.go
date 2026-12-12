@@ -226,11 +226,9 @@ func (a *API) uploadFinish(w http.ResponseWriter, r *http.Request, rt *route.Rou
 		writeError(w, r, http.StatusRequestEntityTooLarge, codeUnsupported, "upload exceeds the configured maximum blob size")
 		return
 	}
-	if expectedChunk < 0 && n > 0 {
-		_ = rollbackUpload(session, originalSize)
-		writeError(w, r, http.StatusRequestedRangeNotSatisfiable, codeUnsupported, "Content-Range is required when the final PUT carries bytes")
-		return
-	}
+	// Content-Range is optional on the closing PUT. When it is present,
+	// validate the final chunk length; when absent, preserve whole-blob and
+	// previously supported final-body uploads.
 	if expectedChunk >= 0 && n != expectedChunk {
 		_ = rollbackUpload(session, originalSize)
 		writeError(w, r, http.StatusRequestedRangeNotSatisfiable, codeUnsupported, "final chunk size does not match Content-Range")

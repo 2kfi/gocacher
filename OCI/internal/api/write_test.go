@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -196,6 +197,75 @@ func TestUploadSizeIsVerified(t *testing.T) {
 	_ = body
 	if st.HasBlob(d) {
 		t.Error("a truncated blob was stored")
+	}
+}
+
+func TestFinalPutWithoutContentRangeRemainsSupported(t *testing.T) {
+	_, st, srv := newWriteAPI(t, "alice", "secret")
+	content := []byte("whole-blob upload without a range header")
+	d := digest.FromBytes(content)
+
+	resp, _ := do(t, srv, http.MethodPost, "/v2/team/app/blobs/uploads/", "alice", "secret", nil)
+	loc := resp.Header.Get("Location")
+	finish, body := do(t, srv, http.MethodPut, loc+"?digest="+d.String(), "alice", "secret",
+		bytes.NewReader(content), "Content-Type", "application/octet-stream")
+	if finish.StatusCode != http.StatusCreated {
+		t.Fatalf("whole-blob final PUT = %d, want 201: %s", finish.StatusCode, body)
+	}
+	if !st.HasBlob(d) {
+		t.Fatal("whole-blob upload without Content-Range was not stored")
+	}
+}
+
+func TestStartDoesNotWaitForBusySessionSweep(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(st.Flush)
+	uploads := newUploadStore(st, nil, 4, time.Hour, 0)
+	busy, err := uploads.Start("team/app")
+	if err != nil {
+		t.Fatalf("start first upload: %v", err)
+	}
+
+	busy.mu.Lock()
+	busy.updatedAt = time.Now().Add(-2 * time.Hour)
+	type startResult struct {
+		session *uploadSession
+		err     error
+	}
+	started := make(chan startResult, 1)
+	go func() {
+		session, err := uploads.Start("team/other")
+		started <- startResult{session: session, err: err}
+	}()
+
+	var second *uploadSession
+	select {
+	case result := <-started:
+		if result.err != nil {
+			busy.mu.Unlock()
+			t.Fatalf("start while another upload is busy: %v", result.err)
+		}
+		second = result.session
+	case <-time.After(2 * time.Second):
+		busy.mu.Unlock()
+		// Let a blocking implementation unwind before failing the test.
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+		}
+		t.Fatal("starting another upload blocked behind a busy session sweep")
+	}
+	busy.mu.Unlock()
+
+	uploads.Sweep()
+	if got := uploads.Count(); got != 1 {
+		t.Fatalf("active sessions after sweeping expired busy upload = %d, want 1", got)
+	}
+	if err := uploads.Cancel(second.id); err != nil {
+		t.Fatalf("cancel second upload: %v", err)
 	}
 }
 

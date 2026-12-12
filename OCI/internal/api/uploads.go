@@ -164,13 +164,22 @@ func (u *uploadStore) Sweep() {
 	cutoff := time.Now().Add(-u.maxSessionAge)
 	expired := 0
 	for id, s := range snapshot {
-		s.mu.Lock()
+		// Upload handlers hold this lock while reading request bodies. A sweep
+		// must never make a new upload wait for an unrelated, slow client.
+		if !s.mu.TryLock() {
+			continue
+		}
 		if s.updatedAt.Before(cutoff) {
 			u.mu.Lock()
 			removed := u.sessions[id] == s
-			if removed { delete(u.sessions, id) }
+			if removed {
+				delete(u.sessions, id)
+			}
 			u.mu.Unlock()
-			if removed { s.discardLocked(); expired++ }
+			if removed {
+				s.discardLocked()
+				expired++
+			}
 		}
 		s.mu.Unlock()
 	}
