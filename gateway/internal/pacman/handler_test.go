@@ -2,13 +2,13 @@ package pacman
 
 import (
 	"bytes"
-	"errors"
-	"os"
-	"fmt"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
