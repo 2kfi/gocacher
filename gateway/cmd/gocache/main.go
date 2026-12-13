@@ -90,8 +90,9 @@ func run() error {
 	)
 	pacmanHandler, err := pacman.New(cfg.Pacman)
 	if err != nil {
-		return err
+		return fmt.Errorf("configure native Pacman cache: %w", err)
 	}
+	go pacmanHandler.RunGC(ctx)
 
 	var aptHandler http.Handler
 	var aptCache *aptcache.Handler

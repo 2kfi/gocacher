@@ -10,25 +10,25 @@ services:
       - "${GOCACHE_PORT:-8080}:8080"
     environment:
       TZ: ${TZ:-UTC}
-      GOCACHE_PYPI_OUTSIDE_URL: "${GOCACHE_PYPI_OUTSIDE_URL:-http://localhost:${GOCACHE_PORT:-8080}}"
+      GOCACHE_PYPI_OUTSIDE_URL: "http://localhost:${GOCACHE_PORT:-8080}"
       # Legacy variable retained for deployments migrating from devpi-web.
-      GOCACHE_DEVPI_OUTSIDE_URL: "${GOCACHE_DEVPI_OUTSIDE_URL:-http://localhost:${GOCACHE_PORT:-8080}/devpi}"
+      GOCACHE_DEVPI_OUTSIDE_URL: "http://localhost:${GOCACHE_PORT:-8080}/devpi"
     volumes:
       - oci-cache:/var/lib/regproxy
       - pypi-cache:/var/cache/gocache/pypi
-      - apt-object-cache:/var/cache/gocache/apt
-      - pacman-cache:/var/cache/pacoloco
+      - apt-cache:/var/cache/gocache/apt
+      - pacman-cache:/var/cache/gocache/pacman
       - oci-exports:/exports
     healthcheck:
       test: ["CMD", "/usr/local/sbin/gocache-healthcheck"]
       interval: 30s
-      timeout: 5s
+      timeout: 10s
       start_period: 30s
       retries: 3
 
 volumes:
   oci-cache:
   pypi-cache:
-  apt-object-cache:
+  apt-cache:
   pacman-cache:
   oci-exports:
