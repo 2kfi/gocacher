@@ -25,6 +25,15 @@ jobs:
             OCI/go.sum
             gateway/go.sum
 
+      - name: Check Go formatting
+        working-directory: gateway
+        run: |
+          files="$(gofmt -l cmd/gocache/main.go internal/config/config.go internal/config/config_test.go internal/pacman/cache.go internal/pacman/handler.go internal/pacman/handler_test.go)"
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            exit 1
+          fi
+
       - name: Test OCI implementation
         working-directory: OCI
         run: go test ./...
