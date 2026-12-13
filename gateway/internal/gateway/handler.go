@@ -28,6 +28,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if path == "/healthz/apt" {
+		ready, ok := h.routes.APT.(interface{ Ready() error })
+		if !ok || ready == nil {
+			http.Error(w, "APT cache is disabled", http.StatusServiceUnavailable)
+			return
+		}
+		if err := ready.Ready(); err != nil {
+			http.Error(w, "APT cache is not ready", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	switch {
 	case path == "/v2" || strings.HasPrefix(path, "/v2/"):
 		if h.routes.OCI != nil {

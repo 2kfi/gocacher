@@ -26,9 +26,28 @@ pacman:
       architectures: [x86_64]
 
 apt:
-  backend: http://127.0.0.1:3142
+  enabled: true
   prefix: /apt/
-  strip_prefix: true
+  cache_dir: /var/cache/gocache/apt
+  max_cache_size: 53687091200
+  metadata_ttl: 5m
+  index_ttl: 30m
+  package_ttl: 8760h
+  metadata_stale_if_error: 30m
+  package_stale_if_error: 720h
+  upstream_timeout: 30m
+  dial_timeout: 10s
+  max_retries: 2
+  gc_interval: 15m
+  mirrors:
+    deb.debian.org:
+      - https://deb.debian.org
+    security.debian.org:
+      - https://security.debian.org
+    archive.ubuntu.com:
+      - http://archive.ubuntu.com
+    security.ubuntu.com:
+      - http://security.ubuntu.com
 
 pypi:
   prefix: /root/pypi/
