@@ -88,7 +88,7 @@ func (c *diskCache) protect(id string) func() {
 	}
 }
 
-func (c *diskCache) objectPath(id string) {
+func (c *diskCache) objectPath(id string) string {
 	return filepath.Join(c.root, "objects", id+".blob")
 }
 
