@@ -70,7 +70,7 @@ The HTML interface works without JavaScript. Search by project name at any point
 GET /devpi/+search.json?q=django&page=1&per_page=20
 ```
 
-The indexer uses the upstream PyPI Simple project listing to discover names. It then fetches project JSON metadata in bounded batches and persists the local search index. Metadata indexing is incremental: each refresh processes at most `metadata_per_refresh` projects. A project name may therefore be searchable before its description has been indexed.
+The indexer uses the upstream PyPI Simple project listing to discover names. It then fetches project JSON metadata in bounded batches and persists the local search index. Metadata indexing is incremental: each refresh processes at most `metadata_per_refresh` projects. A project name may therefore be searchable before its description has been indexed. To keep the persistent index bounded, descriptions are truncated to 4,000 Unicode characters and the token index stores at most 64 distinct tokens per project; metadata search therefore covers indexed excerpts and summaries, not full unbounded descriptions.
 
 The search response and UI report two distinct states: name-catalogue coverage and metadata coverage. Metadata searches apply only to projects whose metadata is marked indexed. A fresh installation shows an initialization message until the first project listing has completed. Existing persisted data is loaded immediately after restart while background refresh proceeds.
 

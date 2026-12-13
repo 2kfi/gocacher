@@ -45,6 +45,6 @@ VOLUME ["/var/lib/regproxy", "/var/cache/gocache/pypi", "/var/cache/apt-cacher-n
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD ["sh", "-c", "wget -q --spider --timeout=3 http://127.0.0.1:8080/healthz && wget -q --spider --timeout=3 http://127.0.0.1:3142/acng-report.html && wget -q --spider --timeout=3 http://127.0.0.1:9129/metrics"]
+    CMD ["sh", "-c", "wget -q --spider --timeout=3 http://127.0.0.1:8080/healthz && wget -q --spider --timeout=3 http://127.0.0.1:8080/root/pypi/+simple/ && wget -q --spider --timeout=3 http://127.0.0.1:8080/devpi/+search && wget -q --spider --timeout=3 http://127.0.0.1:3142/acng-report.html && wget -q --spider --timeout=3 http://127.0.0.1:9129/metrics"]
 
 ENTRYPOINT ["/usr/local/sbin/gocache-entrypoint"]
