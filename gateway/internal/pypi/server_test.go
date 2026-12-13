@@ -97,6 +97,7 @@ func TestSimpleJSONRewritesArtifactURLsAndPreservesMetadata(t *testing.T) {
 	}
 
 	download := httptest.NewRequest(http.MethodGet, file.URL, nil)
+	t.Logf("artifact URL=%q escaped path=%q", file.URL, download.URL.EscapedPath())
 	download.Header.Set("Range", "bytes=1-4")
 	downloadRec := httptest.NewRecorder()
 	s.ServeHTTP(downloadRec, download)
