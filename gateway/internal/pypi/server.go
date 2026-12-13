@@ -298,7 +298,7 @@ func (s *Server) serveArtifact(w http.ResponseWriter, r *http.Request, rawToken 
 	if metadata { token = strings.TrimSuffix(token, ".metadata") }
 	if token == "" || strings.Contains(token, "/") { http.Error(w, "invalid artifact reference", http.StatusBadRequest); return }
 	decoded, err := base64.RawURLEncoding.DecodeString(token)
-	if err != nil { http.Error(w, "invalid artifact reference encoding", http.StatusBadRequest); return }
+	if err != nil { http.Error(w, "invalid artifact reference", http.StatusBadRequest); return }
 	var ref artifactReference
 	if err := json.Unmarshal(decoded, &ref); err != nil || !safeArtifactPath(ref.Path) {
 		http.Error(w, "invalid artifact reference payload", http.StatusBadRequest); return

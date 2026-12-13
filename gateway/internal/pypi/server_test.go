@@ -96,8 +96,8 @@ func TestSimpleJSONRewritesArtifactURLsAndPreservesMetadata(t *testing.T) {
 		t.Fatalf("distribution metadata was not preserved: %+v", file)
 	}
 
-	download := httptest.NewRequest(http.MethodGet, file.URL, nil)
-	t.Logf("artifact URL=%q escaped path=%q", file.URL, download.URL.EscapedPath())
+	downloadURL := strings.Split(file.URL, "#")[0]
+	download := httptest.NewRequest(http.MethodGet, downloadURL, nil)
 	download.Header.Set("Range", "bytes=1-4")
 	downloadRec := httptest.NewRecorder()
 	s.ServeHTTP(downloadRec, download)
