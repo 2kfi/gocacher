@@ -36,11 +36,28 @@ pacman:
     multilib:
       architectures: [x86_64]
 
-# Optional APT integration through apt-cacher-ng.
+# Optional native Go APT pull-through cache. Only configured public
+# mirror hostnames are accepted in /apt/{mirror-host}/{repository-path}.
+#
 # apt:
-#   backend: http://127.0.0.1:3142
+#   enabled: true
 #   prefix: /apt/
-#   strip_prefix: true
+#   cache_dir: /var/cache/gocache/apt
+#   max_cache_size: 53687091200
+#   metadata_ttl: 5m
+#   index_ttl: 30m
+#   package_ttl: 8760h
+#   metadata_stale_if_error: 30m
+#   package_stale_if_error: 720h
+#   upstream_timeout: 30m
+#   dial_timeout: 10s
+#   max_retries: 2
+#   gc_interval: 15m
+#   mirrors:
+#     deb.debian.org:
+#       - https://deb.debian.org
+#     security.debian.org:
+#       - https://security.debian.org
 
 # Native Go PyPI mirror and package search. The legacy /devpi/+search
 # route is served by the local search index; no devpi process is required.
