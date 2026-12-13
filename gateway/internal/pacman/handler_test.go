@@ -821,14 +821,26 @@ func TestStaleHEADUsesSharedGETRefresh(t *testing.T) {
 	defer upstream.Close()
 
 	cfg := testConfig(t.TempDir(), upstream.URL)
-	cfg.MetadataTTL = "10ms"
+	cfg.MetadataTTL = "1m"
 	h := newTestHandler(t, cfg)
 	path := "/pacman/repos/x86_64/core/core.db"
 	if rec := perform(h, http.MethodGet, path, nil); rec.Code != http.StatusOK {
 		t.Fatalf("initial GET status=%d", rec.Code)
 	}
+	rt, err := h.parseRoute(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, exists := h.readCache(rt.id)
+	if !exists {
+		t.Fatal("initial GET did not populate the cache")
+	}
+	meta.FetchedAt = time.Now().Add(-2 * time.Minute)
+	if err := writeJSONAtomic(h.cache.metadataPath(rt.id), meta); err != nil {
+		t.Fatal(err)
+	}
 	updated.Store(true)
-	time.Sleep(25 * time.Millisecond)
+
 	head := perform(h, http.MethodHead, path, nil)
 	wantLength := fmt.Sprint(len("replacement-package-data"))
 	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Length") != wantLength {

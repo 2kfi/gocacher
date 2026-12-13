@@ -116,8 +116,8 @@ func Default() Config {
 				"multilib": {Architectures: []string{"x86_64"}},
 			},
 		},
-		APT: PackageProxy{Prefix: "/apt/", StripPrefix: true},
-		PyPI: PyPI{
+		APT:    PackageProxy{Prefix: "/apt/", StripPrefix: true},
+		PyPI:   PyPI{
 			Prefix: "/root/pypi/", SearchPrefix: "/devpi/",
 			UpstreamIndexURL: "https://pypi.org/simple/",
 			MetadataURL:      "https://pypi.org/pypi/",
@@ -127,7 +127,7 @@ func Default() Config {
 			ArtifactTTL: "8760h", UpstreamTimeout: "30m",
 			SearchRefreshInterval: "6h", MetadataPerRefresh: 500, Retries: 2,
 		},
-		DevPI: PackageProxy{Prefix: "/devpi/", StripPrefix: true},
+		DevPI:  PackageProxy{Prefix: "/devpi/", StripPrefix: true},
 	}
 }
 

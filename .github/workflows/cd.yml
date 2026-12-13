@@ -23,7 +23,6 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
-          submodules: recursive
 
       - name: Set up Go
         uses: actions/setup-go@v7
@@ -41,10 +40,6 @@ jobs:
         working-directory: OCI
         run: go test ./...
 
-      - name: Compile linked Pacoloco source
-        working-directory: deps/pacoloco
-        run: go build ./...
-
   publish:
     runs-on: ubuntu-latest
     needs: test
@@ -52,7 +47,6 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7
         with:
-          submodules: recursive
 
       - name: Set up Go
         uses: actions/setup-go@v7
