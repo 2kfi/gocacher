@@ -23,7 +23,9 @@ type Config struct {
 	DevPI PackageProxy `yaml:"devpi"`
 }
 
-type OCI struct { ConfigFile string `yaml:"config_file"` }
+type OCI struct {
+	ConfigFile string `yaml:"config_file"`
+}
 
 type Pacman struct {
 	Backend       string                  `yaml:"backend"`
@@ -36,7 +38,9 @@ type Architecture struct {
 	Paths        map[string]string `yaml:"paths"`
 }
 
-type Repository struct { Architectures []string `yaml:"architectures"` }
+type Repository struct {
+	Architectures []string `yaml:"architectures"`
+}
 
 // PackageProxy remains for APT's existing apt-cacher-ng integration and for
 // reading the legacy devpi route's public prefix during configuration migration.
@@ -73,13 +77,13 @@ type PyPI struct {
 func Default() Config {
 	return Config{
 		Listen: ":8080",
-		APT: PackageProxy{Prefix: "/apt/", StripPrefix: true},
+		APT:    PackageProxy{Prefix: "/apt/", StripPrefix: true},
 		PyPI: PyPI{
 			Prefix: "/root/pypi/", SearchPrefix: "/devpi/",
 			UpstreamIndexURL: "https://pypi.org/simple/",
-			MetadataURL: "https://pypi.org/pypi/",
-			ArtifactOrigin: "https://files.pythonhosted.org",
-			CacheDir: "./data/pypi-cache", MaxCacheSize: 20 << 30,
+			MetadataURL:      "https://pypi.org/pypi/",
+			ArtifactOrigin:   "https://files.pythonhosted.org",
+			CacheDir:         "./data/pypi-cache", MaxCacheSize: 20 << 30,
 			MaxArtifactSize: 8 << 30, IndexTTL: "5m", ProjectTTL: "15m",
 			ArtifactTTL: "8760h", UpstreamTimeout: "30m",
 			SearchRefreshInterval: "6h", MetadataPerRefresh: 500, Retries: 2,
@@ -91,22 +95,38 @@ func Default() Config {
 func LoadFile(path string) (Config, error) {
 	cfg := Default()
 	raw, err := os.ReadFile(path)
-	if err != nil { return cfg, err }
-	if err := yaml.Unmarshal(raw, &cfg); err != nil { return cfg, fmt.Errorf("parse %s: %w", path, err) }
-	if value := os.Getenv("GOCACHE_PYPI_OUTSIDE_URL"); value != "" { cfg.PyPI.OutsideURL = value }
-	if value := os.Getenv("GOCACHE_DEVPI_OUTSIDE_URL"); value != "" { cfg.DevPI.OutsideURL = value }
+	if err != nil {
+		return cfg, err
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		return cfg, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if value := os.Getenv("GOCACHE_PYPI_OUTSIDE_URL"); value != "" {
+		cfg.PyPI.OutsideURL = value
+	}
+	if value := os.Getenv("GOCACHE_DEVPI_OUTSIDE_URL"); value != "" {
+		cfg.DevPI.OutsideURL = value
+	}
 	defaults := Default()
 	if cfg.PyPI.SearchPrefix == defaults.PyPI.SearchPrefix && cfg.DevPI.Prefix != "" && cfg.DevPI.Prefix != defaults.DevPI.Prefix {
 		cfg.PyPI.SearchPrefix = cfg.DevPI.Prefix
 	}
-	if err := cfg.Validate(); err != nil { return cfg, err }
+	if err := cfg.Validate(); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
 }
 
 func (c *Config) Validate() error {
-	if c.Listen == "" { return errors.New("listen is required") }
-	if c.OCI.ConfigFile == "" { return errors.New("oci.config_file is required") }
-	if c.Pacman.Backend == "" { return errors.New("pacman.backend is required") }
+	if c.Listen == "" {
+		return errors.New("listen is required")
+	}
+	if c.OCI.ConfigFile == "" {
+		return errors.New("oci.config_file is required")
+	}
+	if c.Pacman.Backend == "" {
+		return errors.New("pacman.backend is required")
+	}
 	u, err := url.Parse(c.Pacman.Backend)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return fmt.Errorf("pacman.backend must be an absolute URL: %q", c.Pacman.Backend)
@@ -114,25 +134,45 @@ func (c *Config) Validate() error {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return fmt.Errorf("pacman.backend scheme must be http or https, got %q", u.Scheme)
 	}
-	if len(c.Pacman.Architectures) == 0 { return errors.New("pacman.architectures must not be empty") }
-	if len(c.Pacman.Repositories) == 0 { return errors.New("pacman.repositories must not be empty") }
+	if len(c.Pacman.Architectures) == 0 {
+		return errors.New("pacman.architectures must not be empty")
+	}
+	if len(c.Pacman.Repositories) == 0 {
+		return errors.New("pacman.repositories must not be empty")
+	}
 	for arch, a := range c.Pacman.Architectures {
-		if a.PacolocoRepo == "" { return fmt.Errorf("pacman architecture %q: pacoloco_repo is required", arch) }
+		if a.PacolocoRepo == "" {
+			return fmt.Errorf("pacman architecture %q: pacoloco_repo is required", arch)
+		}
 		for repo, path := range a.Paths {
-			if err := validateRelativePath(path); err != nil { return fmt.Errorf("pacman architecture %q repository %q: %w", arch, repo, err) }
+			if err := validateRelativePath(path); err != nil {
+				return fmt.Errorf("pacman architecture %q repository %q: %w", arch, repo, err)
+			}
 		}
 	}
 	for repo, r := range c.Pacman.Repositories {
-		if len(r.Architectures) == 0 { return fmt.Errorf("pacman repository %q has no architectures", repo) }
+		if len(r.Architectures) == 0 {
+			return fmt.Errorf("pacman repository %q has no architectures", repo)
+		}
 		for _, arch := range r.Architectures {
 			a, ok := c.Pacman.Architectures[arch]
-			if !ok { return fmt.Errorf("pacman repository %q references unknown architecture %q", repo, arch) }
-			if a.Paths[repo] == "" { return fmt.Errorf("pacman repository %q is not available for architecture %q", repo, arch) }
+			if !ok {
+				return fmt.Errorf("pacman repository %q references unknown architecture %q", repo, arch)
+			}
+			if a.Paths[repo] == "" {
+				return fmt.Errorf("pacman repository %q is not available for architecture %q", repo, arch)
+			}
 		}
 	}
-	if err := validatePackageProxy("apt", c.APT); err != nil { return err }
-	if err := validateNativePyPI(c.PyPI); err != nil { return err }
-	if err := validateLegacySearch(c.DevPI); err != nil { return err }
+	if err := validatePackageProxy("apt", c.APT); err != nil {
+		return err
+	}
+	if err := validateNativePyPI(c.PyPI); err != nil {
+		return err
+	}
+	if err := validateLegacySearch(c.DevPI); err != nil {
+		return err
+	}
 	if prefixesOverlap(c.APT.Prefix, c.PyPI.Prefix) && c.APT.Backend != "" {
 		return errors.New("apt.prefix and pypi.prefix must not overlap")
 	}
@@ -147,7 +187,9 @@ func (c *Config) Validate() error {
 
 func validatePackageProxy(name string, p PackageProxy) error {
 	if p.Backend == "" {
-		if p.OutsideURL != "" { return fmt.Errorf("%s.outside_url requires %s.backend", name, name) }
+		if p.OutsideURL != "" {
+			return fmt.Errorf("%s.outside_url requires %s.backend", name, name)
+		}
 		return nil
 	}
 	u, err := url.Parse(p.Backend)
@@ -155,7 +197,9 @@ func validatePackageProxy(name string, p PackageProxy) error {
 		u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return fmt.Errorf("%s.backend must be an absolute HTTP(S) URL without credentials, query, or fragment: %q", name, p.Backend)
 	}
-	if err := validatePublicPrefix(p.Prefix); err != nil { return fmt.Errorf("%s.prefix: %w", name, err) }
+	if err := validatePublicPrefix(p.Prefix); err != nil {
+		return fmt.Errorf("%s.prefix: %w", name, err)
+	}
 	if prefixesOverlap(p.Prefix, "/v2/") || prefixesOverlap(p.Prefix, "/pacman/repos/") {
 		return fmt.Errorf("%s.prefix overlaps a reserved gateway route", name)
 	}
@@ -165,14 +209,20 @@ func validatePackageProxy(name string, p PackageProxy) error {
 			outside.Host == "" || outside.User != nil || outside.RawQuery != "" || outside.Fragment != "" {
 			return fmt.Errorf("%s.outside_url must be an absolute HTTP(S) URL without credentials, query, or fragment: %q", name, p.OutsideURL)
 		}
-		if outside.Path != "" && outside.Path != "/" { return fmt.Errorf("%s.outside_url must be an absolute HTTP(S) origin: %q", name, p.OutsideURL) }
+		if outside.Path != "" && outside.Path != "/" {
+			return fmt.Errorf("%s.outside_url must be an absolute HTTP(S) origin: %q", name, p.OutsideURL)
+		}
 	}
 	return nil
 }
 
 func validateNativePyPI(p PyPI) error {
-	if err := validatePublicPrefix(p.Prefix); err != nil { return fmt.Errorf("pypi.prefix: %w", err) }
-	if err := validatePublicPrefix(p.SearchPrefix); err != nil { return fmt.Errorf("pypi.search_prefix: %w", err) }
+	if err := validatePublicPrefix(p.Prefix); err != nil {
+		return fmt.Errorf("pypi.prefix: %w", err)
+	}
+	if err := validatePublicPrefix(p.SearchPrefix); err != nil {
+		return fmt.Errorf("pypi.search_prefix: %w", err)
+	}
 	for _, reserved := range []string{"/v2/", "/pacman/repos/", "/healthz/"} {
 		if prefixesOverlap(p.Prefix, reserved) || prefixesOverlap(p.SearchPrefix, reserved) {
 			return fmt.Errorf("pypi public or search prefix overlaps reserved gateway route %q", reserved)
@@ -180,8 +230,8 @@ func validateNativePyPI(p PyPI) error {
 	}
 	for name, value := range map[string]string{
 		"upstream_index_url": p.UpstreamIndexURL,
-		"metadata_url": p.MetadataURL,
-		"artifact_origin": p.ArtifactOrigin,
+		"metadata_url":       p.MetadataURL,
+		"artifact_origin":    p.ArtifactOrigin,
 	} {
 		u, err := url.Parse(value)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
@@ -192,20 +242,30 @@ func validateNativePyPI(p PyPI) error {
 			return errors.New("pypi.artifact_origin must be an origin without a path")
 		}
 	}
-	if p.CacheDir == "" { return errors.New("pypi.cache_dir is required") }
+	if p.CacheDir == "" {
+		return errors.New("pypi.cache_dir is required")
+	}
 	if p.SearchIndexFile != "" && p.SearchIndexFile == p.CacheDir {
 		return errors.New("pypi.search_index_file must be a file path")
 	}
-	if p.MaxCacheSize < 0 || p.MaxArtifactSize < 0 { return errors.New("pypi cache and artifact size limits must not be negative") }
-	if p.MetadataPerRefresh < 0 || p.Retries < 0 { return errors.New("pypi indexing and retry limits must not be negative") }
+	if p.MaxCacheSize < 0 || p.MaxArtifactSize < 0 {
+		return errors.New("pypi cache and artifact size limits must not be negative")
+	}
+	if p.MetadataPerRefresh < 0 || p.Retries < 0 {
+		return errors.New("pypi indexing and retry limits must not be negative")
+	}
 	for name, value := range map[string]string{
 		"index_ttl": p.IndexTTL, "project_ttl": p.ProjectTTL,
 		"artifact_ttl": p.ArtifactTTL, "upstream_timeout": p.UpstreamTimeout,
 		"search_refresh_interval": p.SearchRefreshInterval,
 	} {
-		if value == "" { continue }
+		if value == "" {
+			continue
+		}
 		duration, err := time.ParseDuration(value)
-		if err != nil || duration <= 0 { return fmt.Errorf("pypi.%s must be a positive Go duration", name) }
+		if err != nil || duration <= 0 {
+			return fmt.Errorf("pypi.%s must be a positive Go duration", name)
+		}
 	}
 	if p.OutsideURL != "" {
 		u, err := url.Parse(p.OutsideURL)
@@ -219,8 +279,12 @@ func validateNativePyPI(p PyPI) error {
 }
 
 func validateLegacySearch(p PackageProxy) error {
-	if err := validatePublicPrefix(p.Prefix); err != nil { return fmt.Errorf("devpi.prefix: %w", err) }
-	if p.OutsideURL == "" { return nil }
+	if err := validatePublicPrefix(p.Prefix); err != nil {
+		return fmt.Errorf("devpi.prefix: %w", err)
+	}
+	if p.OutsideURL == "" {
+		return nil
+	}
 	u, err := url.Parse(p.OutsideURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
 		u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -238,16 +302,22 @@ func validatePublicPrefix(prefix string) error {
 		return errors.New("must be a clean absolute path ending in /")
 	}
 	for _, r := range prefix {
-		if !isUnescapedPathChar(r) { return fmt.Errorf("character %q must be URL-escaped", r) }
+		if !isUnescapedPathChar(r) {
+			return fmt.Errorf("character %q must be URL-escaped", r)
+		}
 	}
 	for _, segment := range strings.Split(strings.Trim(prefix, "/"), "/") {
-		if segment == "" || segment == "." || segment == ".." { return fmt.Errorf("invalid path segment %q", segment) }
+		if segment == "" || segment == "." || segment == ".." {
+			return fmt.Errorf("invalid path segment %q", segment)
+		}
 	}
 	return nil
 }
 
 func isUnescapedPathChar(r rune) bool {
-	if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') { return true }
+	if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+		return true
+	}
 	switch r {
 	case 45, 46, 95, 126, 33, 36, 38, 39, 40, 41, 42, 43, 44, 59, 61, 58, 64, 47:
 		return true
@@ -261,18 +331,25 @@ func prefixesOverlap(a, b string) bool {
 }
 
 func validateRelativePath(path string) error {
-	if strings.HasPrefix(path, "/") { return errors.New("path must be relative") }
+	if strings.HasPrefix(path, "/") {
+		return errors.New("path must be relative")
+	}
 	for _, segment := range strings.Split(path, "/") {
-		if segment == "" || segment == "." || segment == ".." { return fmt.Errorf("invalid path segment %q", segment) }
+		if segment == "" || segment == "." || segment == ".." {
+			return fmt.Errorf("invalid path segment %q", segment)
+		}
 	}
 	return nil
 }
 
 // Duration parses a positive duration from a PyPI YAML setting.
 func Duration(value, fallback string) (time.Duration, error) {
-	if value == "" { value = fallback }
+	if value == "" {
+		value = fallback
+	}
 	d, err := time.ParseDuration(value)
-	if err != nil || d <= 0 { return 0, fmt.Errorf("invalid duration %q", value) }
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("invalid duration %q", value)
+	}
 	return d, nil
 }
-

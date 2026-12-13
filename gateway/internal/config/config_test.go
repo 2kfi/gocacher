@@ -43,18 +43,28 @@ devpi:
   strip_prefix: true
   outside_url: https://packages.example.test/devpi
 `
-	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cfg, err := LoadFile(path)
-	if err != nil { t.Fatal(err) }
-	if cfg.Listen != ":8080" { t.Fatalf("listen = %q", cfg.Listen) }
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Listen != ":8080" {
+		t.Fatalf("listen = %q", cfg.Listen)
+	}
 	if cfg.Pacman.Architectures["aarch64"].Paths["core"] != "core/os/aarch64" {
 		t.Fatalf("wrong aarch64 path: %#v", cfg.Pacman.Architectures["aarch64"])
 	}
-	if cfg.APT.Prefix != "/apt/" || !cfg.APT.StripPrefix { t.Fatalf("unexpected APT defaults: %#v", cfg.APT) }
+	if cfg.APT.Prefix != "/apt/" || !cfg.APT.StripPrefix {
+		t.Fatalf("unexpected APT defaults: %#v", cfg.APT)
+	}
 	if cfg.PyPI.Prefix != "/root/pypi/" || cfg.PyPI.SearchPrefix != "/devpi/" {
 		t.Fatalf("unexpected native PyPI routes: %#v", cfg.PyPI)
 	}
-	if cfg.PyPI.OutsideURL != "https://packages.example.test" { t.Fatalf("PyPI outside_url = %q", cfg.PyPI.OutsideURL) }
+	if cfg.PyPI.OutsideURL != "https://packages.example.test" {
+		t.Fatalf("PyPI outside_url = %q", cfg.PyPI.OutsideURL)
+	}
 	if cfg.DevPI.Prefix != "/devpi/" || cfg.DevPI.OutsideURL != "https://packages.example.test/devpi" {
 		t.Fatalf("legacy devpi URL configuration was not preserved: %#v", cfg.DevPI)
 	}
@@ -65,7 +75,9 @@ devpi:
 
 func TestPackageBackendsAreOptional(t *testing.T) {
 	cfg := validConfig()
-	if err := cfg.Validate(); err != nil { t.Fatalf("optional APT backend should be disabled by default: %v", err) }
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("optional APT backend should be disabled by default: %v", err)
+	}
 }
 
 func TestValidateRejectsUnavailableRepository(t *testing.T) {
@@ -77,19 +89,25 @@ func TestValidateRejectsUnavailableRepository(t *testing.T) {
 	}
 	cfg.Pacman.Repositories = map[string]Repository{"multilib": {Architectures: []string{"aarch64"}}}
 	err := cfg.Validate()
-	if err == nil || !strings.Contains(err.Error(), "not available") { t.Fatalf("expected unavailable repository error, got %v", err) }
+	if err == nil || !strings.Contains(err.Error(), "not available") {
+		t.Fatalf("expected unavailable repository error, got %v", err)
+	}
 }
 
 func TestValidateRejectsUnsafePrefixes(t *testing.T) {
 	for _, prefix := range []string{"/", "apt/", "/apt", "/apt//", "/apt/../"} {
 		cfg := validConfig()
 		cfg.APT = PackageProxy{Backend: "http://apt-cacher-ng:3142", Prefix: prefix, StripPrefix: true}
-		if err := cfg.Validate(); err == nil { t.Errorf("Validate accepted unsafe APT prefix %q", prefix) }
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("Validate accepted unsafe APT prefix %q", prefix)
+		}
 	}
 	for _, prefix := range []string{"/", "root/pypi/", "/root//pypi/", "/root/pypi/../"} {
 		cfg := validConfig()
 		cfg.PyPI.Prefix = prefix
-		if err := cfg.Validate(); err == nil { t.Errorf("Validate accepted unsafe PyPI prefix %q", prefix) }
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("Validate accepted unsafe PyPI prefix %q", prefix)
+		}
 	}
 }
 
@@ -97,17 +115,23 @@ func TestValidateRejectsReservedAndOverlappingPrefixes(t *testing.T) {
 	t.Run("reserved", func(t *testing.T) {
 		cfg := validConfig()
 		cfg.APT = PackageProxy{Backend: "http://apt-cacher-ng:3142", Prefix: "/v2/cache/", StripPrefix: true}
-		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "reserved") { t.Fatalf("expected reserved route error, got %v", err) }
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Fatalf("expected reserved route error, got %v", err)
+		}
 	})
 	t.Run("overlap", func(t *testing.T) {
 		cfg := validConfig()
 		cfg.APT = PackageProxy{Backend: "http://apt-cacher-ng:3142", Prefix: "/root/pypi/extra/", StripPrefix: true}
-		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "overlap") { t.Fatalf("expected overlapping prefix error, got %v", err) }
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "overlap") {
+			t.Fatalf("expected overlapping prefix error, got %v", err)
+		}
 	})
 	t.Run("search", func(t *testing.T) {
 		cfg := validConfig()
 		cfg.PyPI.SearchPrefix = "/root/pypi/search/"
-		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "overlap") { t.Fatalf("expected search prefix overlap error, got %v", err) }
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "overlap") {
+			t.Fatalf("expected search prefix overlap error, got %v", err)
+		}
 	})
 }
 
@@ -115,22 +139,30 @@ func TestValidateRejectsInvalidURLsAndDurations(t *testing.T) {
 	t.Run("outside url path", func(t *testing.T) {
 		cfg := validConfig()
 		cfg.PyPI.OutsideURL = "https://packages.example.test/subpath"
-		if err := cfg.Validate(); err == nil { t.Fatal("accepted PyPI outside_url with a path") }
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("accepted PyPI outside_url with a path")
+		}
 	})
 	t.Run("artifact path", func(t *testing.T) {
 		cfg := validConfig()
 		cfg.PyPI.ArtifactOrigin = "https://files.pythonhosted.org/packages"
-		if err := cfg.Validate(); err == nil { t.Fatal("accepted artifact origin with a path") }
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("accepted artifact origin with a path")
+		}
 	})
 	t.Run("credentials", func(t *testing.T) {
 		cfg := validConfig()
 		cfg.PyPI.MetadataURL = "https://user:pass@pypi.org/pypi/"
-		if err := cfg.Validate(); err == nil { t.Fatal("accepted credentials in metadata URL") }
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("accepted credentials in metadata URL")
+		}
 	})
 	t.Run("duration", func(t *testing.T) {
 		cfg := validConfig()
 		cfg.PyPI.IndexTTL = "sometimes"
-		if err := cfg.Validate(); err == nil { t.Fatal("accepted invalid duration") }
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("accepted invalid duration")
+		}
 	})
 }
 
@@ -146,7 +178,9 @@ func TestValidateRejectsPrefixesThatNeedEscaping(t *testing.T) {
 	for _, prefix := range []string{"/café/", "/apt cache/"} {
 		cfg := validConfig()
 		cfg.APT = PackageProxy{Backend: "http://apt-cacher-ng:3142", Prefix: prefix, StripPrefix: true}
-		if err := cfg.Validate(); err == nil { t.Errorf("Validate accepted prefix %q", prefix) }
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("Validate accepted prefix %q", prefix)
+		}
 	}
 }
 
@@ -157,11 +191,11 @@ func validConfig() Config {
 	cfg.Pacman.Architectures = map[string]Architecture{
 		"x86_64": {
 			PacolocoRepo: "archlinux_x86_64",
-			Paths: map[string]string{"core": "core/os/x86_64", "multilib": "multilib/os/x86_64"},
+			Paths:        map[string]string{"core": "core/os/x86_64", "multilib": "multilib/os/x86_64"},
 		},
 	}
 	cfg.Pacman.Repositories = map[string]Repository{
-		"core": {Architectures: []string{"x86_64"}},
+		"core":     {Architectures: []string{"x86_64"}},
 		"multilib": {Architectures: []string{"x86_64"}},
 	}
 	return cfg

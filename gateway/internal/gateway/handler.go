@@ -7,17 +7,17 @@ import (
 )
 
 type Routes struct {
-	OCI        http.Handler
-	Pacman     http.Handler
-	APT        http.Handler
-	PyPI       http.Handler
-	DevPI      http.Handler // Native search handler mounted at the legacy /devpi/ prefix.
-	APTPrefix  string
-	PyPIPrefix string
+	OCI         http.Handler
+	Pacman      http.Handler
+	APT         http.Handler
+	PyPI        http.Handler
+	DevPI       http.Handler // Native search handler mounted at the legacy /devpi/ prefix.
+	APTPrefix   string
+	PyPIPrefix  string
 	DevPIPrefix string
 }
 
-type Handler struct { routes Routes }
+type Handler struct{ routes Routes }
 
 func New(routes Routes) *Handler { return &Handler{routes: routes} }
 
@@ -30,9 +30,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case path == "/v2" || strings.HasPrefix(path, "/v2/"):
-		if h.routes.OCI != nil { h.routes.OCI.ServeHTTP(w, r); return }
+		if h.routes.OCI != nil {
+			h.routes.OCI.ServeHTTP(w, r)
+			return
+		}
 	case strings.HasPrefix(path, "/pacman/repos/"):
-		if h.routes.Pacman != nil { h.routes.Pacman.ServeHTTP(w, r); return }
+		if h.routes.Pacman != nil {
+			h.routes.Pacman.ServeHTTP(w, r)
+			return
+		}
 	case h.routes.APT != nil && h.routes.APTPrefix != "" && strings.HasPrefix(path, h.routes.APTPrefix):
 		h.routes.APT.ServeHTTP(w, r)
 		return

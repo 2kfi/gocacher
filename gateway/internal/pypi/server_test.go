@@ -28,7 +28,9 @@ func testServer(t *testing.T, upstream *httptest.Server) *Server {
 	cfg.PublicURL = ""
 	cfg.Retries = 0
 	s, err := New(cfg)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	return s
 }
 
@@ -37,7 +39,9 @@ func TestNormalizeProjectName(t *testing.T) {
 		"Foo_Bar": "foo-bar", "foo.bar": "foo-bar", "FOO---bar": "foo-bar",
 		"Requests": "requests", "zope.interface": "zope-interface",
 	} {
-		if got := NormalizeProjectName(input); got != want { t.Errorf("NormalizeProjectName(%q) = %q, want %q", input, got, want) }
+		if got := NormalizeProjectName(input); got != want {
+			t.Errorf("NormalizeProjectName(%q) = %q, want %q", input, got, want)
+		}
 	}
 }
 
@@ -74,24 +78,32 @@ func TestSimpleJSONRewritesArtifactURLsAndPreservesMetadata(t *testing.T) {
 	req.Header.Set("Accept", "application/vnd.pypi.simple.v1+json")
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK { t.Fatalf("project index status = %d: %s", rec.Code, rec.Body.String()) }
+	if rec.Code != http.StatusOK {
+		t.Fatalf("project index status = %d: %s", rec.Code, rec.Body.String())
+	}
 	var doc struct {
-		Name string `json:"name"`
+		Name  string `json:"name"`
 		Files []struct {
-			URL string `json:"url"`
-			Hashes map[string]string `json:"hashes"`
-			RequiresPython string `json:"requires-python"`
-			Yanked string `json:"yanked"`
-			CoreMetadata map[string]string `json:"core-metadata"`
+			URL            string            `json:"url"`
+			Hashes         map[string]string `json:"hashes"`
+			RequiresPython string            `json:"requires-python"`
+			Yanked         string            `json:"yanked"`
+			CoreMetadata   map[string]string `json:"core-metadata"`
 		} `json:"files"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil { t.Fatal(err) }
-	if doc.Name != "Demo.Project" || len(doc.Files) != 1 { t.Fatalf("unexpected project document: %+v", doc) }
+	if err := json.Unmarshal(rec.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc.Name != "Demo.Project" || len(doc.Files) != 1 {
+		t.Fatalf("unexpected project document: %+v", doc)
+	}
 	file := doc.Files[0]
 	if strings.Contains(file.URL, "files.pythonhosted.org") || strings.Contains(file.URL, upstream.URL) {
 		t.Fatalf("index leaked an upstream artifact URL: %q", file.URL)
 	}
-	if !strings.HasPrefix(file.URL, "/root/pypi/files/") { t.Fatalf("artifact URL did not stay on gateway: %q", file.URL) }
+	if !strings.HasPrefix(file.URL, "/root/pypi/files/") {
+		t.Fatalf("artifact URL did not stay on gateway: %q", file.URL)
+	}
 	if file.Hashes["sha256"] != hash || file.RequiresPython != ">=3.9" || file.Yanked != "broken release" || file.CoreMetadata["sha256"] != metadataHash {
 		t.Fatalf("distribution metadata was not preserved: %+v", file)
 	}
@@ -104,7 +116,9 @@ func TestSimpleJSONRewritesArtifactURLsAndPreservesMetadata(t *testing.T) {
 	if downloadRec.Code != http.StatusPartialContent || downloadRec.Body.String() != string(artifact[1:5]) {
 		t.Fatalf("range response = %d %q", downloadRec.Code, downloadRec.Body.String())
 	}
-	if artifactRequests.Load() != 1 { t.Fatalf("artifact upstream requests = %d, want 1", artifactRequests.Load()) }
+	if artifactRequests.Load() != 1 {
+		t.Fatalf("artifact upstream requests = %d, want 1", artifactRequests.Load())
+	}
 
 	metadataURL := strings.Split(file.URL, "#")[0] + ".metadata"
 	metaRec := httptest.NewRecorder()
@@ -118,9 +132,13 @@ func TestSimpleJSONRewritesArtifactURLsAndPreservesMetadata(t *testing.T) {
 	htmlReq.Header.Set("Accept", "text/html")
 	htmlRec := httptest.NewRecorder()
 	s.ServeHTTP(htmlRec, htmlReq)
-	if htmlRec.Code != http.StatusOK { t.Fatalf("HTML index status = %d", htmlRec.Code) }
-	for _, fragment := range []string{"data-requires-python=\"&gt;=3.9\"", "data-yanked=\"broken release\"", "data-core-metadata=\"sha256="+metadataHash+"\"", "/root/pypi/files/"} {
-		if !strings.Contains(htmlRec.Body.String(), fragment) { t.Errorf("HTML index missing %q: %s", fragment, htmlRec.Body.String()) }
+	if htmlRec.Code != http.StatusOK {
+		t.Fatalf("HTML index status = %d", htmlRec.Code)
+	}
+	for _, fragment := range []string{"data-requires-python=\"&gt;=3.9\"", "data-yanked=\"broken release\"", "data-core-metadata=\"sha256=" + metadataHash + "\"", "/root/pypi/files/"} {
+		if !strings.Contains(htmlRec.Body.String(), fragment) {
+			t.Errorf("HTML index missing %q: %s", fragment, htmlRec.Body.String())
+		}
 	}
 }
 
@@ -150,22 +168,36 @@ func TestSearchIndexesNamesAndMetadataAndPersists(t *testing.T) {
 	req.Header.Set("Accept", "application/json")
 	rec := httptest.NewRecorder()
 	s.SearchHandler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK { t.Fatalf("search status = %d: %s", rec.Code, rec.Body.String()) }
+	if rec.Code != http.StatusOK {
+		t.Fatalf("search status = %d: %s", rec.Code, rec.Body.String())
+	}
 	var result searchResult
-	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil { t.Fatal(err) }
-	if result.Total != 1 || len(result.Results) != 1 { t.Fatalf("unexpected search results: %+v", result) }
-	if result.Results[0].Name != "Demo" || result.Results[0].Version != "1.2.3" { t.Fatalf("metadata not indexed: %+v", result.Results[0]) }
-	if result.Results[0].URL != "/root/pypi/+simple/demo/" { t.Fatalf("project link = %q", result.Results[0].URL) }
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 1 || len(result.Results) != 1 {
+		t.Fatalf("unexpected search results: %+v", result)
+	}
+	if result.Results[0].Name != "Demo" || result.Results[0].Version != "1.2.3" {
+		t.Fatalf("metadata not indexed: %+v", result.Results[0])
+	}
+	if result.Results[0].URL != "/root/pypi/+simple/demo/" {
+		t.Fatalf("project link = %q", result.Results[0].URL)
+	}
 	if !result.Coverage.NamesComplete || result.Coverage.NamesIndexed != 2 || result.Coverage.MetadataIndexed != 2 {
 		t.Fatalf("incorrect coverage state: %+v", result.Coverage)
 	}
 
 	restarted, err := New(s.cfg)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	persisted := httptest.NewRecorder()
 	restarted.SearchHandler().ServeHTTP(persisted, req)
 	var persistedResult searchResult
-	if err := json.Unmarshal(persisted.Body.Bytes(), &persistedResult); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(persisted.Body.Bytes(), &persistedResult); err != nil {
+		t.Fatal(err)
+	}
 	if persistedResult.Total != 1 || persistedResult.Results[0].Summary != "A fast rendering toolkit" {
 		t.Fatalf("search index was not restored: %+v", persistedResult)
 	}
@@ -187,7 +219,9 @@ func TestSearchPaginationAndStaticNamespace(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.SearchHandler().ServeHTTP(rec, req)
 	var result searchResult
-	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
 	if result.Total != 3 || result.Page != 2 || result.Pages != 3 || len(result.Results) != 1 {
 		t.Fatalf("pagination result = %+v", result)
 	}
@@ -195,8 +229,12 @@ func TestSearchPaginationAndStaticNamespace(t *testing.T) {
 	substringRec := httptest.NewRecorder()
 	s.SearchHandler().ServeHTTP(substringRec, substringReq)
 	var substringResult searchResult
-	if err := json.Unmarshal(substringRec.Body.Bytes(), &substringResult); err != nil { t.Fatal(err) }
-	if substringResult.Total != 1 || substringResult.Results[0].Name != "superlib" { t.Fatalf("substring project-name search = %+v", substringResult) }
+	if err := json.Unmarshal(substringRec.Body.Bytes(), &substringResult); err != nil {
+		t.Fatal(err)
+	}
+	if substringResult.Total != 1 || substringResult.Results[0].Name != "superlib" {
+		t.Fatalf("substring project-name search = %+v", substringResult)
+	}
 
 	root := httptest.NewRecorder()
 	s.SearchHandler().ServeHTTP(root, httptest.NewRequest(http.MethodGet, "/devpi/", nil))
@@ -239,16 +277,28 @@ func TestCacheDeduplicatesConcurrentMisses(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			entry, err := s.cache.fetch(context.Background(), s.indexClient, "simple-root", upstream.URL+"/simple/", time.Hour, 1024, "")
-			if err != nil { errs <- err; return }
+			if err != nil {
+				errs <- err
+				return
+			}
 			raw, readErr := os.ReadFile(entry.path)
-			if readErr != nil { errs <- readErr; return }
-			if string(raw) != "cache body" { errs <- fmt.Errorf("unexpected cache body %q", raw) }
+			if readErr != nil {
+				errs <- readErr
+				return
+			}
+			if string(raw) != "cache body" {
+				errs <- fmt.Errorf("unexpected cache body %q", raw)
+			}
 		}()
 	}
 	wg.Wait()
 	close(errs)
-	for err := range errs { t.Error(err) }
-	if requests.Load() != 1 { t.Fatalf("upstream requests = %d, want one", requests.Load()) }
+	for err := range errs {
+		t.Error(err)
+	}
+	if requests.Load() != 1 {
+		t.Fatalf("upstream requests = %d, want one", requests.Load())
+	}
 }
 
 func TestRejectsCrossOriginRedirect(t *testing.T) {
@@ -264,8 +314,12 @@ func TestRejectsCrossOriginRedirect(t *testing.T) {
 	defer upstream.Close()
 	s := testServer(t, upstream)
 	_, err := s.cache.fetch(context.Background(), s.indexClient, "simple-root", upstream.URL+"/simple/", time.Minute, 1024, "")
-	if err == nil { t.Fatal("expected cross-origin redirect to be rejected") }
-	if malicious.Load() { t.Fatal("client followed a redirect to an unconfigured origin") }
+	if err == nil {
+		t.Fatal("expected cross-origin redirect to be rejected")
+	}
+	if malicious.Load() {
+		t.Fatal("client followed a redirect to an unconfigured origin")
+	}
 }
 
 func TestRejectsCorruptArtifactHash(t *testing.T) {
@@ -275,9 +329,10 @@ func TestRejectsCorruptArtifactHash(t *testing.T) {
 	defer upstream.Close()
 	s := testServer(t, upstream)
 	_, err := s.cache.fetch(context.Background(), s.artifactClient, "artifacts", upstream.URL+"/packages/x.whl", time.Hour, 1024, strings.Repeat("0", 64))
-	if err == nil || !strings.Contains(err.Error(), "SHA256") { t.Fatalf("expected integrity validation failure, got %v", err) }
+	if err == nil || !strings.Contains(err.Error(), "SHA256") {
+		t.Fatalf("expected integrity validation failure, got %v", err)
+	}
 }
-
 
 func TestSimpleRootHTMLAndConditionalRequests(t *testing.T) {
 	var originRequests, conditionalRequests atomic.Int32
@@ -301,30 +356,46 @@ func TestSimpleRootHTMLAndConditionalRequests(t *testing.T) {
 	jsonRequest.Header.Set("Accept", "application/vnd.pypi.simple.v1+json")
 	first := httptest.NewRecorder()
 	s.ServeHTTP(first, jsonRequest)
-	if first.Code != http.StatusOK { t.Fatalf("first root response = %d", first.Code) }
+	if first.Code != http.StatusOK {
+		t.Fatalf("first root response = %d", first.Code)
+	}
 	etag := first.Header().Get("ETag")
-	if etag == "" { t.Fatal("root representation did not include an ETag") }
+	if etag == "" {
+		t.Fatal("root representation did not include an ETag")
+	}
 
 	conditional := httptest.NewRequest(http.MethodGet, "/root/pypi/+simple/", nil)
 	conditional.Header.Set("Accept", "application/vnd.pypi.simple.v1+json")
 	conditional.Header.Set("If-None-Match", "W/"+etag)
 	second := httptest.NewRecorder()
 	s.ServeHTTP(second, conditional)
-	if second.Code != http.StatusNotModified { t.Fatalf("conditional response = %d, want 304", second.Code) }
-	if originRequests.Load() != 1 { t.Fatalf("upstream requests = %d, want 1 cache hit", originRequests.Load()) }
+	if second.Code != http.StatusNotModified {
+		t.Fatalf("conditional response = %d, want 304", second.Code)
+	}
+	if originRequests.Load() != 1 {
+		t.Fatalf("upstream requests = %d, want 1 cache hit", originRequests.Load())
+	}
 
 	target := strings.TrimSuffix(s.cfg.IndexURL, "/") + "/"
 	_, metaPath, _ := s.cache.paths("simple-root", target)
 	raw, err := os.ReadFile(metaPath)
-	if err != nil { t.Fatal(err) }
+	if err != nil {
+		t.Fatal(err)
+	}
 	var meta cacheMeta
-	if err := json.Unmarshal(raw, &meta); err != nil { t.Fatal(err) }
+	if err := json.Unmarshal(raw, &meta); err != nil {
+		t.Fatal(err)
+	}
 	meta.ExpiresAt = time.Now().Add(-time.Minute)
-	if err := atomicJSON(metaPath, &meta); err != nil { t.Fatal(err) }
+	if err := atomicJSON(metaPath, &meta); err != nil {
+		t.Fatal(err)
+	}
 
 	refreshed := httptest.NewRecorder()
 	s.ServeHTTP(refreshed, jsonRequest)
-	if refreshed.Code != http.StatusOK { t.Fatalf("revalidated response = %d", refreshed.Code) }
+	if refreshed.Code != http.StatusOK {
+		t.Fatalf("revalidated response = %d", refreshed.Code)
+	}
 	if originRequests.Load() != 2 || conditionalRequests.Load() != 1 {
 		t.Fatalf("conditional upstream revalidation counts = %d total, %d conditional", originRequests.Load(), conditionalRequests.Load())
 	}

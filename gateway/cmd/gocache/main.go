@@ -41,11 +41,17 @@ func run() error {
 	flag.Parse()
 
 	cfg, err := config.LoadFile(*configPath)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	ociCfg, err := ociconfig.LoadFileOrEnv(cfg.OCI.ConfigFile)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	st, err := store.Open(ociCfg.Store.Root)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer st.Flush()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -53,7 +59,9 @@ func run() error {
 
 	metricsCollector := metrics.New(st)
 	up, err := upstream.New(ociCfg, slog.Default(), metricsCollector)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 
 	authn := auth.Disabled()
 	if ociCfg.Auth.HtpasswdFile != "" {
@@ -81,18 +89,26 @@ func run() error {
 		api.Options{Auth: authn, Metrics: metricsCollector},
 	)
 	pacmanHandler, err := pacman.New(cfg.Pacman)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 
 	var aptHandler http.Handler
 	if cfg.APT.Backend != "" {
 		aptHandler, err = packageproxy.New(cfg.APT.Backend, cfg.APT.Prefix, cfg.APT.StripPrefix, "")
-		if err != nil { return fmt.Errorf("configure apt backend: %w", err) }
+		if err != nil {
+			return fmt.Errorf("configure apt backend: %w", err)
+		}
 	}
 
 	pypiConfig, err := nativePyPIConfig(cfg)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	pypiServer, err := nativepypi.New(pypiConfig)
-	if err != nil { return fmt.Errorf("configure native PyPI mirror: %w", err) }
+	if err != nil {
+		return fmt.Errorf("configure native PyPI mirror: %w", err)
+	}
 	pypiServer.Start(ctx)
 
 	searchPrefix := pypiConfig.SearchPrefix
@@ -106,7 +122,7 @@ func run() error {
 	srv := &http.Server{
 		Addr: cfg.Listen, Handler: handler,
 		ReadHeaderTimeout: 30 * time.Second,
-		IdleTimeout: 120 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	collector := gc.New(st, ociCfg, slog.Default(), metricsCollector)
@@ -122,9 +138,12 @@ func run() error {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done(): return
+			case <-ctx.Done():
+				return
 			case <-ticker.C:
-				if err := st.SaveAccess(); err != nil { slog.Warn("could not persist OCI access table", "err", err) }
+				if err := st.SaveAccess(); err != nil {
+					slog.Warn("could not persist OCI access table", "err", err)
+				}
 			}
 		}
 	}()
@@ -134,8 +153,10 @@ func run() error {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done(): return
-			case <-ticker.C: registry.SweepUploads()
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				registry.SweepUploads()
 			}
 		}
 	}()
@@ -158,12 +179,16 @@ func run() error {
 	}()
 	select {
 	case err := <-errCh:
-		if errors.Is(err, http.ErrServerClosed) { return nil }
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
 		return err
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil { return fmt.Errorf("shutdown: %w", err) }
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			return fmt.Errorf("shutdown: %w", err)
+		}
 		st.Flush()
 		return nil
 	}
@@ -179,20 +204,48 @@ func nativePyPIConfig(cfg config.Config) (nativepypi.Config, error) {
 			result.PublicURL = legacy.Scheme + "://" + legacy.Host
 		}
 	}
-	if cfg.PyPI.UpstreamIndexURL != "" { result.IndexURL = cfg.PyPI.UpstreamIndexURL }
-	if cfg.PyPI.MetadataURL != "" { result.MetadataURL = cfg.PyPI.MetadataURL }
-	if cfg.PyPI.ArtifactOrigin != "" { result.ArtifactOrigin = cfg.PyPI.ArtifactOrigin }
-	if cfg.PyPI.CacheDir != "" { result.CacheDir = cfg.PyPI.CacheDir }
-	if cfg.PyPI.SearchIndexFile != "" { result.SearchIndexFile = cfg.PyPI.SearchIndexFile }
-	if cfg.PyPI.MaxCacheSize != 0 { result.MaxCacheBytes = cfg.PyPI.MaxCacheSize }
-	if cfg.PyPI.MaxArtifactSize != 0 { result.MaxArtifactBytes = cfg.PyPI.MaxArtifactSize }
+	if cfg.PyPI.UpstreamIndexURL != "" {
+		result.IndexURL = cfg.PyPI.UpstreamIndexURL
+	}
+	if cfg.PyPI.MetadataURL != "" {
+		result.MetadataURL = cfg.PyPI.MetadataURL
+	}
+	if cfg.PyPI.ArtifactOrigin != "" {
+		result.ArtifactOrigin = cfg.PyPI.ArtifactOrigin
+	}
+	if cfg.PyPI.CacheDir != "" {
+		result.CacheDir = cfg.PyPI.CacheDir
+	}
+	if cfg.PyPI.SearchIndexFile != "" {
+		result.SearchIndexFile = cfg.PyPI.SearchIndexFile
+	}
+	if cfg.PyPI.MaxCacheSize != 0 {
+		result.MaxCacheBytes = cfg.PyPI.MaxCacheSize
+	}
+	if cfg.PyPI.MaxArtifactSize != 0 {
+		result.MaxArtifactBytes = cfg.PyPI.MaxArtifactSize
+	}
 	var err error
-	if result.IndexTTL, err = config.Duration(cfg.PyPI.IndexTTL, "5m"); err != nil { return result, err }
-	if result.ProjectTTL, err = config.Duration(cfg.PyPI.ProjectTTL, "15m"); err != nil { return result, err }
-	if result.ArtifactTTL, err = config.Duration(cfg.PyPI.ArtifactTTL, "8760h"); err != nil { return result, err }
-	if result.UpstreamTimeout, err = config.Duration(cfg.PyPI.UpstreamTimeout, "30m"); err != nil { return result, err }
-	if result.SearchRefreshInterval, err = config.Duration(cfg.PyPI.SearchRefreshInterval, "6h"); err != nil { return result, err }
-	if cfg.PyPI.MetadataPerRefresh > 0 { result.MetadataPerRefresh = cfg.PyPI.MetadataPerRefresh }
-	if cfg.PyPI.Retries >= 0 { result.Retries = cfg.PyPI.Retries }
+	if result.IndexTTL, err = config.Duration(cfg.PyPI.IndexTTL, "5m"); err != nil {
+		return result, err
+	}
+	if result.ProjectTTL, err = config.Duration(cfg.PyPI.ProjectTTL, "15m"); err != nil {
+		return result, err
+	}
+	if result.ArtifactTTL, err = config.Duration(cfg.PyPI.ArtifactTTL, "8760h"); err != nil {
+		return result, err
+	}
+	if result.UpstreamTimeout, err = config.Duration(cfg.PyPI.UpstreamTimeout, "30m"); err != nil {
+		return result, err
+	}
+	if result.SearchRefreshInterval, err = config.Duration(cfg.PyPI.SearchRefreshInterval, "6h"); err != nil {
+		return result, err
+	}
+	if cfg.PyPI.MetadataPerRefresh > 0 {
+		result.MetadataPerRefresh = cfg.PyPI.MetadataPerRefresh
+	}
+	if cfg.PyPI.Retries >= 0 {
+		result.Retries = cfg.PyPI.Retries
+	}
 	return result, nil
 }
