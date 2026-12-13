@@ -47,13 +47,14 @@ COPY docker/apt-cacher-ng/acng.conf /etc/apt-cacher-ng/acng.conf
 COPY docker/pacoloco.yaml /etc/pacoloco.yaml
 COPY docker/supervisord.conf /etc/supervisor/conf.d/gocache.conf
 COPY docker/entrypoint.sh /usr/local/sbin/gocache-entrypoint
+COPY docker/healthcheck.py /usr/local/sbin/gocache-healthcheck
 
-RUN chmod 0755 /usr/local/sbin/gocache-entrypoint
+RUN chmod 0755 /usr/local/sbin/gocache-entrypoint /usr/local/sbin/gocache-healthcheck
 
 VOLUME ["/var/lib/regproxy", "/var/lib/devpi", "/var/cache/apt-cacher-ng", "/var/cache/pacoloco", "/exports"]
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-    CMD wget -qO- http://127.0.0.1:8080/v2/ >/dev/null || exit 1
+    CMD ["python", "/usr/local/sbin/gocache-healthcheck"]
 
 ENTRYPOINT ["/usr/local/sbin/gocache-entrypoint"]

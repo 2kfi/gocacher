@@ -14,6 +14,8 @@ A single-image, single-port package and container cache gateway. It fronts the e
 
 All daemons bind to loopback inside the container. Only the Go gateway is published, on port 8080. Metrics remain private as well.
 
+The container healthcheck verifies the gateway, apt-cacher-ng, devpi-server, devpi-web search route, and Pacoloco metrics endpoint. A missing or unresponsive package backend therefore makes the container unhealthy instead of reporting a false-positive healthy state.
+
 ## Run with Docker Compose
 
 Start the AIO image:
@@ -27,8 +29,8 @@ The only published port is `8080`. Compose creates persistent volumes for the OC
 To use the prebuilt image:
 
 ```sh
-docker pull ghcr.io/2kfi/gocahcer:latest
-docker compose up -d
+docker compose pull
+docker compose up -d --no-build
 ```
 
 For a reverse-proxy deployment, set the public URLs so devpi generates correct links behind `/devpi/`:
