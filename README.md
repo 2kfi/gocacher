@@ -14,7 +14,7 @@ A single-image, single-port package and container cache gateway. It fronts the e
 
 All daemons bind to loopback inside the container. Only the Go gateway is published, on port 8080. Metrics remain private as well.
 
-The container healthcheck verifies the gateway, apt-cacher-ng, devpi-server, devpi-web search route, and Pacoloco metrics endpoint. A missing or unresponsive package backend therefore makes the container unhealthy instead of reporting a false-positive healthy state.
+The container healthcheck concurrently verifies the gateway, apt-cacher-ng, devpi-server, devpi-web search route, the default PyPI mirror index, and Pacoloco metrics. A missing or unresponsive package backend therefore makes the container unhealthy instead of reporting a false-positive healthy state.
 
 ## Run with Docker Compose
 

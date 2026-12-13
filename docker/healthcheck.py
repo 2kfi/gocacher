@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
@@ -13,6 +14,7 @@ CHECKS = (
     ("apt-cacher-ng", "http://127.0.0.1:3142/acng-report.html"),
     ("devpi-server", "http://127.0.0.1:3141/+status"),
     ("devpi-web search", "http://127.0.0.1:3141/+search"),
+    ("PyPI mirror", "http://127.0.0.1:3141/root/pypi/+simple/"),
     ("pacoloco", "http://127.0.0.1:9129/metrics"),
 )
 
@@ -28,12 +30,20 @@ def check(name: str, url: str) -> None:
 
 
 def main() -> int:
-    for name, url in CHECKS:
-        try:
-            check(name, url)
-        except RuntimeError as exc:
-            print(f"unhealthy: {exc}", file=sys.stderr)
-            return 1
+    failures = []
+    with ThreadPoolExecutor(max_workers=len(CHECKS)) as pool:
+        futures = [pool.submit(check, name, url) for name, url in CHECKS]
+        for future in futures:
+            try:
+                future.result()
+            except RuntimeError as exc:
+                failures.append(str(exc))
+
+    if failures:
+        for failure in failures:
+            print(f"unhealthy: {failure}", file=sys.stderr)
+        return 1
+
     print("healthy: gateway and all cache backends are responding")
     return 0
 
