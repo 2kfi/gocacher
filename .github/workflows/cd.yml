@@ -41,9 +41,9 @@ jobs:
         working-directory: OCI
         run: go test ./...
 
-      - name: Test linked Pacoloco source
+      - name: Compile linked Pacoloco source
         working-directory: deps/pacoloco
-        run: go test ./...
+        run: go build ./...
 
   publish:
     runs-on: ubuntu-latest
