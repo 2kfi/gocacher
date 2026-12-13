@@ -170,23 +170,6 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // SearchHandler exposes /devpi/+search and /devpi/+search.json without devpi.
-func (s *Server) SearchHandler() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		path := r.URL.EscapedPath()
-		base := strings.TrimSuffix(s.cfg.SearchPrefix, "/")
-		if path != base+"/+search" && path != base+"/+search/" && path != base+"/+search.json" {
-			http.NotFound(w, r)
-			return
-		}
-		s.serveSearch(w, r)
-	})
-}
-
 func (s *Server) serveSimpleRoot(w http.ResponseWriter, r *http.Request) {
 	target := strings.TrimSuffix(s.cfg.IndexURL, "/") + "/"
 	entry, err := s.cache.fetch(r.Context(), s.indexClient, "simple-root", target, s.cfg.IndexTTL, 128<<20, "")
