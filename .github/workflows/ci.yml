@@ -49,9 +49,9 @@ jobs:
         working-directory: gateway
         run: go vet ./...
 
-      - name: Compile linked Pacoloco source
-        working-directory: deps/pacoloco
-        run: go build ./...
+      - name: Build gateway without CGO
+        working-directory: gateway
+        run: CGO_ENABLED=0 go build -trimpath -o /tmp/gocache ./cmd/gocache
 
   container:
     runs-on: ubuntu-latest

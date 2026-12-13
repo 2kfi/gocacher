@@ -15,19 +15,34 @@ listen: ":8080"
 oci:
   config_file: ../OCI/regproxy.yaml
 pacman:
-  backend: http://pacoloco:9129
+  cache_dir: /tmp/pacman-cache
+  max_cache_size: 1048576
+  metadata_ttl: 5m
+  package_ttl: 720h
+  gc_interval: 30m
+  request_timeout: 1h
+  dial_timeout: 10s
+  response_header_timeout: 30s
+  retries: 2
   architectures:
     x86_64:
-      pacoloco_repo: archlinux_x86_64
+      mirrors:
+        - https://mirror-one.example
+        - https://mirror-two.example/archlinux
       paths:
         core: core/os/x86_64
+        extra: extra/os/x86_64
         multilib: multilib/os/x86_64
     aarch64:
-      pacoloco_repo: archlinux_aarch64
+      mirrors:
+        - https://arm.example
       paths:
         core: core/os/aarch64
+        extra: extra/os/aarch64
   repositories:
     core:
+      architectures: [x86_64, aarch64]
+    extra:
       architectures: [x86_64, aarch64]
     multilib:
       architectures: [x86_64]
@@ -52,23 +67,39 @@ devpi:
 	if cfg.Listen != ":8080" {
 		t.Fatalf("listen = %q", cfg.Listen)
 	}
-	if cfg.Pacman.Architectures["aarch64"].Paths["core"] != "core/os/aarch64" {
-		t.Fatalf("wrong aarch64 path: %#v", cfg.Pacman.Architectures["aarch64"])
+	if got := cfg.Pacman.Architectures["aarch64"].Paths["core"]; got != "core/os/aarch64" {
+		t.Fatalf("aarch64 core path = %q", got)
+	}
+	if got := cfg.Pacman.Architectures["x86_64"].Mirrors[1]; got != "https://mirror-two.example/archlinux" {
+		t.Fatalf("second x86_64 mirror = %q", got)
+	}
+	if cfg.Pacman.CacheDir != "/tmp/pacman-cache" || cfg.Pacman.MaxCacheSize != 1048576 {
+		t.Fatalf("unexpected Pacman cache settings: %#v", cfg.Pacman)
 	}
 	if cfg.APT.Prefix != "/apt/" || !cfg.APT.StripPrefix {
 		t.Fatalf("unexpected APT route defaults: %#v", cfg.APT)
 	}
-	if cfg.PyPI.Prefix != "/root/pypi/" {
-		t.Fatalf("unexpected PyPI route default: %#v", cfg.PyPI)
+	if cfg.PyPI.Prefix != "/root/pypi/" || cfg.PyPI.OutsideURL != "https://packages.example.test" {
+		t.Fatalf("unexpected PyPI route: %#v", cfg.PyPI)
 	}
-	if cfg.PyPI.OutsideURL != "https://packages.example.test" {
-		t.Fatalf("outside_url = %q", cfg.PyPI.OutsideURL)
-	}
-	if cfg.DevPI.Prefix != "/devpi/" || !cfg.DevPI.StripPrefix {
+	if cfg.DevPI.Prefix != "/devpi/" || !cfg.DevPI.StripPrefix ||
+		cfg.DevPI.OutsideURL != "https://packages.example.test/devpi" {
 		t.Fatalf("unexpected devpi UI route: %#v", cfg.DevPI)
 	}
-	if cfg.DevPI.OutsideURL != "https://packages.example.test/devpi" {
-		t.Fatalf("devpi outside_url = %q", cfg.DevPI.OutsideURL)
+}
+
+func TestDefaultPacmanRepositoryMatrix(t *testing.T) {
+	cfg := Default()
+	if !contains(cfg.Pacman.Repositories["core"].Architectures, "x86_64") ||
+		!contains(cfg.Pacman.Repositories["core"].Architectures, "aarch64") {
+		t.Fatal("core must support x86_64 and aarch64")
+	}
+	if !contains(cfg.Pacman.Repositories["extra"].Architectures, "x86_64") ||
+		!contains(cfg.Pacman.Repositories["extra"].Architectures, "aarch64") {
+		t.Fatal("extra must support x86_64 and aarch64")
+	}
+	if contains(cfg.Pacman.Repositories["multilib"].Architectures, "aarch64") {
+		t.Fatal("multilib must not support aarch64")
 	}
 }
 
@@ -80,22 +111,42 @@ func TestPackageBackendsAreOptional(t *testing.T) {
 }
 
 func TestValidateRejectsUnavailableRepository(t *testing.T) {
-	cfg := Default()
-	cfg.OCI.ConfigFile = "oci.yaml"
-	cfg.Pacman.Backend = "http://pacoloco:9129"
-	cfg.Pacman.Architectures = map[string]Architecture{
-		"aarch64": {
-			PacolocoRepo: "archlinux_aarch64",
-			Paths:        map[string]string{"core": "core/os/aarch64"},
-		},
-	}
-	cfg.Pacman.Repositories = map[string]Repository{
-		"multilib": {Architectures: []string{"aarch64"}},
-	}
+	cfg := validConfig()
+	cfg.Pacman.Repositories["multilib"] = Repository{Architectures: []string{"aarch64"}}
 	err := cfg.Validate()
 	if err == nil || !strings.Contains(err.Error(), "not available") {
 		t.Fatalf("expected unavailable repository error, got %v", err)
 	}
+}
+
+func TestValidateRejectsInvalidPacmanMirrorAndPath(t *testing.T) {
+	t.Run("untrusted scheme", func(t *testing.T) {
+		cfg := validConfig()
+		a := cfg.Pacman.Architectures["x86_64"]
+		a.Mirrors = []string{"file:///etc"}
+		cfg.Pacman.Architectures["x86_64"] = a
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("accepted non-HTTP mirror")
+		}
+	})
+	t.Run("path traversal", func(t *testing.T) {
+		cfg := validConfig()
+		a := cfg.Pacman.Architectures["x86_64"]
+		a.Paths["core"] = "../core"
+		cfg.Pacman.Architectures["x86_64"] = a
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("accepted unsafe upstream repository path")
+		}
+	})
+	t.Run("mirror credentials", func(t *testing.T) {
+		cfg := validConfig()
+		a := cfg.Pacman.Architectures["x86_64"]
+		a.Mirrors = []string{"https://user:pass@mirror.example"}
+		cfg.Pacman.Architectures["x86_64"] = a
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("accepted mirror credentials")
+		}
+	})
 }
 
 func TestValidateRejectsUnsafePackagePrefix(t *testing.T) {
@@ -146,27 +197,15 @@ func TestValidateRejectsInvalidPackageBackendAndOutsideURL(t *testing.T) {
 func validConfig() Config {
 	cfg := Default()
 	cfg.OCI.ConfigFile = "oci.yaml"
-	cfg.Pacman.Backend = "http://pacoloco:9129"
-	cfg.Pacman.Architectures = map[string]Architecture{
-		"x86_64": {
-			PacolocoRepo: "archlinux_x86_64",
-			Paths: map[string]string{
-				"core":     "core/os/x86_64",
-				"multilib": "multilib/os/x86_64",
-			},
-		},
-	}
-	cfg.Pacman.Repositories = map[string]Repository{
-		"core":     {Architectures: []string{"x86_64"}},
-		"multilib": {Architectures: []string{"x86_64"}},
-	}
 	return cfg
 }
 
 func TestValidateAcceptsDevPIWebPrefix(t *testing.T) {
 	cfg := validConfig()
 	cfg.DevPI = PackageProxy{Backend: "http://devpi:3141", Prefix: "/devpi/", StripPrefix: true, OutsideURL: "https://packages.example.test/devpi"}
-	if err := cfg.Validate(); err != nil { t.Fatalf("valid devpi-web prefix rejected: %v", err) }
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid devpi-web prefix rejected: %v", err)
+	}
 }
 
 func TestValidateRejectsDevPIOutsideURLPrefixMismatch(t *testing.T) {
@@ -185,4 +224,13 @@ func TestValidateRejectsPrefixesThatNeedEscaping(t *testing.T) {
 			t.Errorf("Validate accepted prefix %q", prefix)
 		}
 	}
+}
+
+func contains(values []string, value string) bool {
+	for _, item := range values {
+		if item == value {
+			return true
+		}
+	}
+	return false
 }

@@ -16,10 +16,10 @@ services:
       - oci-cache:/var/lib/regproxy
       - devpi-data:/var/lib/devpi
       - apt-cache:/var/cache/apt-cacher-ng
-      - pacman-cache:/var/cache/pacoloco
+      - pacman-cache:/var/cache/gocache/pacman
       - oci-exports:/exports
     healthcheck:
-      test: ["CMD", "python", "/usr/local/sbin/gocache-healthcheck"]
+      test: ["CMD", "/usr/local/sbin/gocache-healthcheck"]
       interval: 30s
       timeout: 5s
       start_period: 30s

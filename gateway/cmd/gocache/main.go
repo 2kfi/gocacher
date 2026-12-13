@@ -39,16 +39,24 @@ func run() error {
 	flag.Parse()
 
 	cfg, err := config.LoadFile(*configPath)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	ociCfg, err := ociconfig.LoadFileOrEnv(cfg.OCI.ConfigFile)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	st, err := store.Open(ociCfg.Store.Root)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	defer st.Flush()
 
 	metricsCollector := metrics.New(st)
 	up, err := upstream.New(ociCfg, slog.Default(), metricsCollector)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 
 	// The unified server uses the same fail-closed write-authentication policy
 	// as the standalone OCI server. A missing or unreadable htpasswd file keeps
@@ -81,20 +89,28 @@ func run() error {
 		api.Options{Auth: authn, Metrics: metricsCollector},
 	)
 	pacmanHandler, err := pacman.New(cfg.Pacman)
-	if err != nil { return err }
+	if err != nil {
+		return fmt.Errorf("configure native Pacman cache: %w", err)
+	}
 
 	var aptHandler, pypiHandler, devpiHandler http.Handler
 	if cfg.APT.Backend != "" {
 		aptHandler, err = packageproxy.New(cfg.APT.Backend, cfg.APT.Prefix, cfg.APT.StripPrefix, "")
-		if err != nil { return fmt.Errorf("configure apt backend: %w", err) }
+		if err != nil {
+			return fmt.Errorf("configure apt backend: %w", err)
+		}
 	}
 	if cfg.PyPI.Backend != "" {
 		pypiHandler, err = packageproxy.New(cfg.PyPI.Backend, cfg.PyPI.Prefix, cfg.PyPI.StripPrefix, cfg.PyPI.OutsideURL)
-		if err != nil { return fmt.Errorf("configure pypi backend: %w", err) }
+		if err != nil {
+			return fmt.Errorf("configure pypi backend: %w", err)
+		}
 	}
 	if cfg.DevPI.Backend != "" {
 		devpiHandler, err = packageproxy.New(cfg.DevPI.Backend, cfg.DevPI.Prefix, cfg.DevPI.StripPrefix, cfg.DevPI.OutsideURL)
-		if err != nil { return fmt.Errorf("configure devpi web backend: %w", err) }
+		if err != nil {
+			return fmt.Errorf("configure devpi web backend: %w", err)
+		}
 	}
 
 	handler := gateway.New(gateway.Routes{
@@ -107,10 +123,18 @@ func run() error {
 	srv := &http.Server{
 		Addr: cfg.Listen, Handler: handler,
 		ReadHeaderTimeout: 30 * time.Second,
-		IdleTimeout: 120 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	go pacmanHandler.RunGC(ctx)
+	slog.Info("native Pacman cache enabled",
+		"directory", cfg.Pacman.CacheDir,
+		"max_size_bytes", cfg.Pacman.MaxCacheSize,
+		"metadata_ttl", cfg.Pacman.MetadataTTL,
+		"package_ttl", cfg.Pacman.PackageTTL,
+		"gc_interval", cfg.Pacman.GCInterval)
 
 	// Keep the operational services enabled in the unified gateway too: without
 	// this collector, the configured OCI store size and age limits are ignored.
@@ -128,7 +152,8 @@ func run() error {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done(): return
+			case <-ctx.Done():
+				return
 			case <-ticker.C:
 				if err := st.SaveAccess(); err != nil {
 					slog.Warn("could not persist OCI access table", "err", err)
@@ -143,8 +168,10 @@ func run() error {
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done(): return
-			case <-ticker.C: registry.SweepUploads()
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				registry.SweepUploads()
 			}
 		}
 	}()
@@ -168,7 +195,9 @@ func run() error {
 	}()
 	select {
 	case err := <-errCh:
-		if errors.Is(err, http.ErrServerClosed) { return nil }
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
 		return err
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -176,7 +205,6 @@ func run() error {
 		if err := srv.Shutdown(shutdownCtx); err != nil {
 			return fmt.Errorf("shutdown: %w", err)
 		}
-		// Wait for asynchronous tag-index writes and save access history.
 		st.Flush()
 		return nil
 	}

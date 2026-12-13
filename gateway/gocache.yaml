@@ -4,16 +4,27 @@ oci:
   config_file: ../OCI/regproxy.yaml
 
 pacman:
-  backend: http://127.0.0.1:9129
+  cache_dir: /var/cache/gocache/pacman
+  max_cache_size: 107374182400
+  metadata_ttl: 5m
+  package_ttl: 720h
+  gc_interval: 30m
+  request_timeout: 1h
+  dial_timeout: 10s
+  response_header_timeout: 30s
+  retries: 2
   architectures:
     x86_64:
-      pacoloco_repo: archlinux_x86_64
+      mirrors:
+        - https://geo.mirror.pkgbuild.com
+        - https://mirrors.kernel.org/archlinux
       paths:
         core: core/os/x86_64
         extra: extra/os/x86_64
         multilib: multilib/os/x86_64
     aarch64:
-      pacoloco_repo: archlinux_aarch64
+      mirrors:
+        - https://mirror.archlinuxarm.org
       paths:
         core: core/os/aarch64
         extra: extra/os/aarch64
@@ -26,8 +37,6 @@ pacman:
       architectures: [x86_64]
 
 # Optional APT integration through an existing apt-cacher-ng service.
-# The public /apt/ prefix is removed before forwarding, leaving the
-# mirror-style /<mirror-host>/<repository-path> URL expected by ACNG.
 #
 # apt:
 #   backend: http://127.0.0.1:3142
@@ -35,8 +44,6 @@ pacman:
 #   strip_prefix: true
 
 # Optional PyPI integration through an existing devpi-server mirror.
-# Keep devpi's native /root/pypi/ path so its relative file links continue
-# to resolve through this gateway.
 #
 # pypi:
 #   backend: http://127.0.0.1:3141

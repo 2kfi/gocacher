@@ -4,16 +4,27 @@ oci:
   config_file: /etc/gocache/oci.yaml
 
 pacman:
-  backend: http://127.0.0.1:9129
+  cache_dir: /var/cache/gocache/pacman
+  max_cache_size: 107374182400
+  metadata_ttl: 5m
+  package_ttl: 720h
+  gc_interval: 30m
+  request_timeout: 1h
+  dial_timeout: 10s
+  response_header_timeout: 30s
+  retries: 2
   architectures:
     x86_64:
-      pacoloco_repo: archlinux_x86_64
+      mirrors:
+        - https://geo.mirror.pkgbuild.com
+        - https://mirrors.kernel.org/archlinux
       paths:
         core: core/os/x86_64
         extra: extra/os/x86_64
         multilib: multilib/os/x86_64
     aarch64:
-      pacoloco_repo: archlinux_aarch64
+      mirrors:
+        - https://mirror.archlinuxarm.org
       paths:
         core: core/os/aarch64
         extra: extra/os/aarch64
@@ -35,9 +46,7 @@ pypi:
   prefix: /root/pypi/
   outside_url: http://localhost:8080
 
-# devpi-web registers /+search at the server root. The public /devpi/ prefix
-# is stripped for the backend, while X-outside-url restores it in generated
-# links. Compose can override the host with GOCACHE_DEVPI_OUTSIDE_URL.
+# devpi-web remains a separate integration and keeps its public URL prefix.
 devpi:
   backend: http://127.0.0.1:3141
   prefix: /devpi/

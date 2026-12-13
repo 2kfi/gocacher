@@ -1,99 +1,422 @@
 package pacman
 
 import (
+	"bytes"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/arkan/regproxy/gateway/internal/config"
 )
 
-func TestHandlerTranslatesRepositoryPath(t *testing.T) {
-	var gotPath string
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer backend.Close()
-
-	cfg := testConfig(backend.URL)
-	handler, err := New(cfg)
-	if err != nil {
-		t.Fatal(err)
+func testConfig(cacheDir string, mirrors ...string) config.Pacman {
+	if len(mirrors) == 0 {
+		mirrors = []string{"http://127.0.0.1:1"}
 	}
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "http://cache/pacman/repos/x86_64/core/core.db", nil)
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	want := "/repo/archlinux_x86_64/core/os/x86_64/core.db"
-	if gotPath != want {
-		t.Fatalf("backend path = %q, want %q", gotPath, want)
-	}
-}
-
-func TestHandlerRejectsUnavailableCombination(t *testing.T) {
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Fatal("backend must not be called")
-	}))
-	defer backend.Close()
-
-	handler, err := New(testConfig(backend.URL))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "http://cache/pacman/repos/aarch64/multilib/multilib.db", nil)
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404", rec.Code)
-	}
-}
-
-func TestHandlerRejectsEncodedTraversal(t *testing.T) {
-	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Fatal("backend must not be called")
-	}))
-	defer backend.Close()
-
-	handler, err := New(testConfig(backend.URL))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{
-		"/pacman/repos/x86_64/core/%2e%2e/secret",
-		"/pacman/repos/x86_64/core/%2fetc/passwd",
-		"/pacman/repos/x86_64/core/..%2fsecret",
-	} {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "http://cache"+path, nil)
-		handler.ServeHTTP(rec, req)
-		if rec.Code != http.StatusNotFound {
-			t.Fatalf("path %q: status = %d, want 404", path, rec.Code)
-		}
-	}
-}
-
-func testConfig(backend string) config.Pacman {
 	return config.Pacman{
-		Backend: backend,
+		CacheDir: cacheDir, MaxCacheSize: 1 << 30,
+		MetadataTTL: "1h", PackageTTL: "1h", GCInterval: "1h",
+		RequestTimeout: "5s", DialTimeout: "1s", ResponseHeaderTimeout: "1s",
+		Retries: 0,
 		Architectures: map[string]config.Architecture{
 			"x86_64": {
-				PacolocoRepo: "archlinux_x86_64",
+				Mirrors: mirrors,
 				Paths: map[string]string{
-					"core":     "core/os/x86_64",
+					"core": "core/os/x86_64", "extra": "extra/os/x86_64",
 					"multilib": "multilib/os/x86_64",
 				},
 			},
 			"aarch64": {
-				PacolocoRepo: "archlinux_aarch64",
-				Paths:        map[string]string{"core": "core/os/aarch64"},
+				Mirrors: mirrors,
+				Paths: map[string]string{
+					"core": "core/os/aarch64", "extra": "extra/os/aarch64",
+				},
 			},
 		},
 		Repositories: map[string]config.Repository{
-			"core":     {Architectures: []string{"x86_64", "aarch64"}},
+			"core":  {Architectures: []string{"x86_64", "aarch64"}},
+			"extra": {Architectures: []string{"x86_64", "aarch64"}},
 			"multilib": {Architectures: []string{"x86_64"}},
 		},
+	}
+}
+
+func newTestHandler(t *testing.T, cfg config.Pacman) *Handler {
+	t.Helper()
+	h, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func perform(h http.Handler, method, requestPath string, headers http.Header) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(method, "http://cache"+requestPath, nil)
+	if headers != nil {
+		req.Header = headers.Clone()
+	}
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestRepositoryArchitectureMatrix(t *testing.T) {
+	var requests atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, r.URL.Path)
+	}))
+	defer upstream.Close()
+	h := newTestHandler(t, testConfig(t.TempDir(), upstream.URL))
+
+	cases := []struct {
+		path string
+		want string
+	}{
+		{"/pacman/repos/x86_64/core/core.db", "/core/os/x86_64/core.db"},
+		{"/pacman/repos/x86_64/extra/extra.db", "/extra/os/x86_64/extra.db"},
+		{"/pacman/repos/x86_64/multilib/multilib.db", "/multilib/os/x86_64/multilib.db"},
+		{"/pacman/repos/aarch64/core/core.db", "/core/os/aarch64/core.db"},
+		{"/pacman/repos/aarch64/extra/extra.db", "/extra/os/aarch64/extra.db"},
+	}
+	for _, tc := range cases {
+		rec := perform(h, http.MethodGet, tc.path, nil)
+		if rec.Code != http.StatusOK || rec.Body.String() != tc.want {
+			t.Fatalf("%s: status=%d body=%q want=%q", tc.path, rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+	rec := perform(h, http.MethodGet, "/pacman/repos/aarch64/multilib/multilib.db", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("aarch64 multilib status=%d, want 404", rec.Code)
+	}
+	rec = perform(h, http.MethodGet, "/pacman/repos/riscv64/core/core.db", nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unsupported architecture status=%d, want 404", rec.Code)
+	}
+	if got := requests.Load(); got != int64(len(cases)) {
+		t.Fatalf("upstream requests=%d, want %d", got, len(cases))
+	}
+}
+
+func TestDatabaseSignatureAndPackageBytesAreCachedUnmodified(t *testing.T) {
+	var requests atomic.Int64
+	objects := map[string]string{
+		"/core/os/x86_64/core.db": "signed-db-bytes",
+		"/core/os/x86_64/core.db.sig": "db-signature-bytes",
+		"/core/os/x86_64/pkg-1.2-1-x86_64.pkg.tar.zst": "compressed-package-bytes",
+		"/core/os/x86_64/pkg-1.2-1-x86_64.pkg.tar.zst.sig": "package-signature-bytes",
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("ETag", fmt.Sprintf("%q", "arch-mirror-v1"))
+		w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+		body, ok := objects[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	defer upstream.Close()
+	h := newTestHandler(t, testConfig(t.TempDir(), upstream.URL))
+
+	for upstreamPath, expected := range objects {
+		publicPath := "/pacman/repos/x86_64/core/" + strings.TrimPrefix(upstreamPath, "/core/os/x86_64/")
+		for i := 0; i < 2; i++ {
+			rec := perform(h, http.MethodGet, publicPath, nil)
+			if rec.Code != http.StatusOK || rec.Body.String() != expected {
+				t.Fatalf("%s: status=%d body=%q", publicPath, rec.Code, rec.Body.String())
+			}
+			if i == 1 && rec.Header().Get("X-Gocache-Cache") != "HIT" {
+				t.Fatalf("%s second response cache header=%q", publicPath, rec.Header().Get("X-Gocache-Cache"))
+			}
+		}
+	}
+	if got := requests.Load(); got != int64(len(objects)) {
+		t.Fatalf("upstream requests=%d, want one per artifact (%d)", got, len(objects))
+	}
+}
+
+func TestConcurrentMissesAreDeduplicated(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var requests atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		_, _ = io.WriteString(w, "same-package")
+	}))
+	defer upstream.Close()
+	h := newTestHandler(t, testConfig(t.TempDir(), upstream.URL))
+
+	const clients = 12
+	var wg sync.WaitGroup
+	results := make(chan int, clients)
+	for i := 0; i < clients; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rec := perform(h, http.MethodGet, "/pacman/repos/x86_64/core/demo-1.pkg.tar.zst", nil)
+			results <- rec.Code
+		}()
+	}
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("upstream fetch did not start")
+	}
+	time.Sleep(40 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	close(results)
+	for status := range results {
+		if status != http.StatusOK {
+			t.Fatalf("concurrent response status=%d", status)
+		}
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("duplicate upstream downloads: %d", got)
+	}
+}
+
+func TestRangeAndHeadFromCache(t *testing.T) {
+	var requests atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("ETag", fmt.Sprintf("%q", "v1"))
+		_, _ = io.WriteString(w, "abcdefg")
+	}))
+	defer upstream.Close()
+	h := newTestHandler(t, testConfig(t.TempDir(), upstream.URL))
+	requestPath := "/pacman/repos/x86_64/core/demo-1.pkg.tar.zst"
+	if rec := perform(h, http.MethodGet, requestPath, nil); rec.Code != http.StatusOK {
+		t.Fatalf("warm cache status=%d", rec.Code)
+	}
+
+	rangeHeaders := make(http.Header)
+	rangeHeaders.Set("Range", "bytes=1-3")
+	rec := perform(h, http.MethodGet, requestPath, rangeHeaders)
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "bcd" {
+		t.Fatalf("range response status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	head := perform(h, http.MethodHead, requestPath, nil)
+	if head.Code != http.StatusOK || head.Body.Len() != 0 || head.Header().Get("Content-Length") != "7" {
+		t.Fatalf("HEAD status=%d length=%q body=%q", head.Code, head.Header().Get("Content-Length"), head.Body.String())
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("cache range/HEAD unexpectedly contacted upstream %d times", got)
+	}
+}
+
+func TestRangeMissPassesThroughWithoutCachingPartialBytes(t *testing.T) {
+	var requests atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("Range") == "bytes=2-4" {
+			w.Header().Set("Content-Range", "bytes 2-4/7")
+			w.Header().Set("Content-Length", "3")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = io.WriteString(w, "cde")
+			return
+		}
+		_, _ = io.WriteString(w, "abcdefg")
+	}))
+	defer upstream.Close()
+	h := newTestHandler(t, testConfig(t.TempDir(), upstream.URL))
+	requestPath := "/pacman/repos/x86_64/core/demo.pkg.tar.zst"
+	headers := make(http.Header)
+	headers.Set("Range", "bytes=2-4")
+	rec := perform(h, http.MethodGet, requestPath, headers)
+	if rec.Code != http.StatusPartialContent || rec.Body.String() != "cde" ||
+		rec.Header().Get("X-Gocache-Cache") != "BYPASS" {
+		t.Fatalf("range miss response status=%d body=%q cache=%q", rec.Code, rec.Body.String(), rec.Header().Get("X-Gocache-Cache"))
+	}
+	full := perform(h, http.MethodGet, requestPath, nil)
+	if full.Code != http.StatusOK || full.Body.String() != "abcdefg" {
+		t.Fatalf("full response status=%d body=%q", full.Code, full.Body.String())
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("partial response was cached as complete; upstream requests=%d", got)
+	}
+}
+
+func TestMirrorFallback(t *testing.T) {
+	var firstHits, secondHits atomic.Int64
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		firstHits.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer first.Close()
+	second := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		secondHits.Add(1)
+		_, _ = io.WriteString(w, "from-second-mirror")
+	}))
+	defer second.Close()
+	h := newTestHandler(t, testConfig(t.TempDir(), first.URL, second.URL))
+	rec := perform(h, http.MethodGet, "/pacman/repos/x86_64/core/core.db", nil)
+	if rec.Code != http.StatusOK || rec.Body.String() != "from-second-mirror" {
+		t.Fatalf("fallback response status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if firstHits.Load() == 0 || secondHits.Load() == 0 {
+		t.Fatalf("fallback not attempted: first=%d second=%d", firstHits.Load(), secondHits.Load())
+	}
+}
+
+func TestUnconfiguredRedirectIsRejected(t *testing.T) {
+	var redirected atomic.Int64
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		redirected.Add(1)
+		_, _ = io.WriteString(w, "not-allowed")
+	}))
+	defer target.Close()
+	mirror := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/file", http.StatusFound)
+	}))
+	defer mirror.Close()
+	cfg := testConfig(t.TempDir(), mirror.URL)
+	cfg.Retries = 0
+	h := newTestHandler(t, cfg)
+	rec := perform(h, http.MethodGet, "/pacman/repos/x86_64/core/core.db", nil)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("redirect response status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if redirected.Load() != 0 {
+		t.Fatal("client followed redirect to an unconfigured origin")
+	}
+}
+
+func TestInterruptedDownloadIsNeverCached(t *testing.T) {
+	var requests atomic.Int64
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Length", "30")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "incomplete")
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+	}))
+	defer upstream.Close()
+	cfg := testConfig(t.TempDir(), upstream.URL)
+	cfg.Retries = 0
+	h := newTestHandler(t, cfg)
+	requestPath := "/pacman/repos/x86_64/core/broken.pkg.tar.zst"
+	first := perform(h, http.MethodGet, requestPath, nil)
+	second := perform(h, http.MethodGet, requestPath, nil)
+	if first.Code != http.StatusBadGateway || second.Code != http.StatusBadGateway {
+		t.Fatalf("incomplete responses should fail: first=%d second=%d", first.Code, second.Code)
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("incomplete object was cached; upstream requests=%d", got)
+	}
+}
+
+func TestMetadataRevalidationUsesETag(t *testing.T) {
+	var requests atomic.Int64
+	etag := fmt.Sprintf("%q", "database-v1")
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Header.Get("If-None-Match") == etag {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", etag)
+		w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
+		_, _ = io.WriteString(w, "database")
+	}))
+	defer upstream.Close()
+	cfg := testConfig(t.TempDir(), upstream.URL)
+	cfg.MetadataTTL = "10ms"
+	h := newTestHandler(t, cfg)
+	requestPath := "/pacman/repos/x86_64/core/core.db"
+	perform(h, http.MethodGet, requestPath, nil)
+	time.Sleep(25 * time.Millisecond)
+	rec := perform(h, http.MethodGet, requestPath, nil)
+	if rec.Code != http.StatusOK || rec.Body.String() != "database" {
+		t.Fatalf("revalidated metadata status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if got := requests.Load(); got != 2 {
+		t.Fatalf("expected one conditional revalidation, got %d upstream requests", got)
+	}
+}
+
+func TestExpiredPackageCanBeServedStaleOnMirrorFailure(t *testing.T) {
+	var fail atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = io.WriteString(w, "immutable-package")
+	}))
+	defer upstream.Close()
+	cfg := testConfig(t.TempDir(), upstream.URL)
+	cfg.PackageTTL = "10ms"
+	h := newTestHandler(t, cfg)
+	requestPath := "/pacman/repos/x86_64/core/demo-1.pkg.tar.zst"
+	perform(h, http.MethodGet, requestPath, nil)
+	time.Sleep(25 * time.Millisecond)
+	fail.Store(true)
+	rec := perform(h, http.MethodGet, requestPath, nil)
+	if rec.Code != http.StatusOK || rec.Body.String() != "immutable-package" ||
+		rec.Header().Get("X-Gocache-Cache") != "STALE" {
+		t.Fatalf("stale package response status=%d body=%q cache=%q", rec.Code, rec.Body.String(), rec.Header().Get("X-Gocache-Cache"))
+	}
+}
+
+func TestLargeDownloadStreamsToDisk(t *testing.T) {
+	payload := bytes.Repeat([]byte("arch-package-data"), 512*1024)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", fmt.Sprint(len(payload)))
+		_, _ = w.Write(payload)
+	}))
+	defer upstream.Close()
+	h := newTestHandler(t, testConfig(t.TempDir(), upstream.URL))
+	rec := perform(h, http.MethodGet, "/pacman/repos/x86_64/core/large.pkg.tar.zst", nil)
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), payload) {
+		t.Fatalf("large package response status=%d bytes=%d", rec.Code, rec.Body.Len())
+	}
+}
+
+func TestPathTraversalAndInvalidMethodsAreRejected(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Fatal("unsafe request reached upstream")
+	}))
+	defer upstream.Close()
+	h := newTestHandler(t, testConfig(t.TempDir(), upstream.URL))
+	for _, p := range []string{
+		"/pacman/repos/x86_64/core/%2e%2e/secret",
+		"/pacman/repos/x86_64/core/%2fetc%2fpasswd",
+		"/pacman/repos/x86_64/core/%5csecret",
+		"/pacman/repos/x86_64/core/%00",
+		"/pacman/repos/x86_64/core/%252e%252e",
+	} {
+		rec := perform(h, http.MethodGet, p, nil)
+		if rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status=%d, want 404", p, rec.Code)
+		}
+	}
+	rec := perform(h, http.MethodPost, "/pacman/repos/x86_64/core/core.db", nil)
+	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatalf("POST status=%d Allow=%q", rec.Code, rec.Header().Get("Allow"))
+	}
+}
+
+func TestMetadataAndPackageSignaturePolicies(t *testing.T) {
+	if !isMetadataArtifact("core", "core.db.sig") ||
+		!isMetadataArtifact("extra", "extra.files.tar.zst.sig") {
+		t.Fatal("repository database signatures must use metadata policy")
+	}
+	if isMetadataArtifact("core", "glibc-2.1-1-x86_64.pkg.tar.zst.sig") {
+		t.Fatal("package signatures must use immutable package policy")
 	}
 }

@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 
-mkdir -p /var/lib/regproxy /var/lib/devpi /var/cache/pacoloco \
+mkdir -p /var/lib/regproxy /var/lib/devpi /var/cache/gocache/pacman \
   /var/cache/apt-cacher-ng /var/log/apt-cacher-ng /run/apt-cacher-ng /exports
-chown gocache:gocache /var/lib/regproxy /var/cache/pacoloco /exports
+chown gocache:gocache /var/lib/regproxy /var/cache/gocache/pacman /exports
 chown devpi:devpi /var/lib/devpi
 chown apt-cacher-ng:apt-cacher-ng /var/cache/apt-cacher-ng /var/log/apt-cacher-ng /run/apt-cacher-ng
 

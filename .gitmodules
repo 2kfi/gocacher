@@ -2,8 +2,3 @@
 	path = deps/devpi
 	url = https://github.com/devpi/devpi.git
 	branch = main
-
-[submodule "deps/pacoloco"]
-	path = deps/pacoloco
-	url = https://github.com/anatol/pacoloco.git
-	branch = master
