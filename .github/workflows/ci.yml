@@ -25,12 +25,14 @@ jobs:
             OCI/go.sum
             gateway/go.sum
 
-      - name: Show Go formatting differences
+      - name: Check Go formatting
         working-directory: gateway
         run: |
-          for file in cmd/gocache/main.go internal/config/config.go internal/config/config_test.go internal/pacman/cache.go internal/pacman/handler.go internal/pacman/handler_test.go; do
-            gofmt -d "$file" || true
-          done
+          files="$(gofmt -l cmd/gocache/main.go internal/config/config.go internal/config/config_test.go internal/pacman/cache.go internal/pacman/handler.go internal/pacman/handler_test.go)"
+          if [ -n "$files" ]; then
+            printf '%s\n' "$files"
+            exit 1
+          fi
 
       - name: Test OCI implementation
         working-directory: OCI

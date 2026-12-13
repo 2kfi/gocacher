@@ -44,8 +44,8 @@ func testConfig(cacheDir string, mirrors ...string) config.Pacman {
 			},
 		},
 		Repositories: map[string]config.Repository{
-			"core":  {Architectures: []string{"x86_64", "aarch64"}},
-			"extra": {Architectures: []string{"x86_64", "aarch64"}},
+			"core":     {Architectures: []string{"x86_64", "aarch64"}},
+			"extra":    {Architectures: []string{"x86_64", "aarch64"}},
 			"multilib": {Architectures: []string{"x86_64"}},
 		},
 	}
@@ -112,9 +112,9 @@ func TestRepositoryArchitectureMatrix(t *testing.T) {
 func TestDatabaseSignatureAndPackageBytesAreCachedUnmodified(t *testing.T) {
 	var requests atomic.Int64
 	objects := map[string]string{
-		"/core/os/x86_64/core.db": "signed-db-bytes",
-		"/core/os/x86_64/core.db.sig": "db-signature-bytes",
-		"/core/os/x86_64/pkg-1.2-1-x86_64.pkg.tar.zst": "compressed-package-bytes",
+		"/core/os/x86_64/core.db":                          "signed-db-bytes",
+		"/core/os/x86_64/core.db.sig":                      "db-signature-bytes",
+		"/core/os/x86_64/pkg-1.2-1-x86_64.pkg.tar.zst":     "compressed-package-bytes",
 		"/core/os/x86_64/pkg-1.2-1-x86_64.pkg.tar.zst.sig": "package-signature-bytes",
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
