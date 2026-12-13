@@ -36,6 +36,11 @@ apt:
 pypi:
   backend: http://devpi:3141
   outside_url: https://packages.example.test
+devpi:
+  backend: http://devpi:3141
+  prefix: /devpi/
+  strip_prefix: true
+  outside_url: https://packages.example.test/devpi
 `
 	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
 		t.Fatal(err)
@@ -58,6 +63,12 @@ pypi:
 	}
 	if cfg.PyPI.OutsideURL != "https://packages.example.test" {
 		t.Fatalf("outside_url = %q", cfg.PyPI.OutsideURL)
+	}
+	if cfg.DevPI.Prefix != "/devpi/" || !cfg.DevPI.StripPrefix {
+		t.Fatalf("unexpected devpi UI route: %#v", cfg.DevPI)
+	}
+	if cfg.DevPI.OutsideURL != "https://packages.example.test/devpi" {
+		t.Fatalf("devpi outside_url = %q", cfg.DevPI.OutsideURL)
 	}
 }
 
@@ -150,6 +161,20 @@ func validConfig() Config {
 		"multilib": {Architectures: []string{"x86_64"}},
 	}
 	return cfg
+}
+
+func TestValidateAcceptsDevPIWebPrefix(t *testing.T) {
+	cfg := validConfig()
+	cfg.DevPI = PackageProxy{Backend: "http://devpi:3141", Prefix: "/devpi/", StripPrefix: true, OutsideURL: "https://packages.example.test/devpi"}
+	if err := cfg.Validate(); err != nil { t.Fatalf("valid devpi-web prefix rejected: %v", err) }
+}
+
+func TestValidateRejectsDevPIOutsideURLPrefixMismatch(t *testing.T) {
+	cfg := validConfig()
+	cfg.DevPI = PackageProxy{Backend: "http://devpi:3141", Prefix: "/devpi/", StripPrefix: true, OutsideURL: "https://packages.example.test/other"}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "path must match") {
+		t.Fatalf("expected devpi outside_url path mismatch error, got %v", err)
+	}
 }
 
 func TestValidateRejectsPrefixesThatNeedEscaping(t *testing.T) {

@@ -1,35 +1,55 @@
 # syntax=docker/dockerfile:1
 
-FROM golang:1.27-alpine AS build
+FROM golang:1.27-alpine AS gateway-build
 WORKDIR /src
-
 COPY OCI/go.mod OCI/go.sum ./OCI/
 COPY gateway/go.mod gateway/go.sum ./gateway/
 RUN cd gateway && go mod download
-
 COPY OCI ./OCI
 COPY gateway ./gateway
-RUN cd gateway && \
-    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gocache ./cmd/gocache
+RUN cd gateway && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gocache ./cmd/gocache
 
-FROM alpine:3.23
-RUN apk add --no-cache ca-certificates tzdata && \
-    addgroup -g 10001 gocache && \
-    adduser -D -H -u 10001 -G gocache gocache && \
-    mkdir -p /var/lib/regproxy && \
-    chown gocache:gocache /var/lib/regproxy
+FROM golang:1.27-alpine AS pacoloco-build
+WORKDIR /src/pacoloco
+COPY deps/pacoloco/ ./
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/pacoloco .
 
-COPY --from=build /out/gocache /usr/local/bin/gocache
+FROM python:3.13-slim-trixie AS devpi-build
+WORKDIR /src/devpi
+COPY deps/devpi/ ./
+RUN python -m venv /opt/devpi && /opt/devpi/bin/pip install --no-cache-dir ./server ./web
+
+FROM python:3.13-slim-trixie AS runtime
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      apt-cacher-ng ca-certificates supervisor tzdata wget \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system --gid 10001 gocache \
+    && useradd --system --uid 10001 --gid gocache --home-dir /var/lib/regproxy --no-create-home gocache \
+    && groupadd --system devpi \
+    && useradd --system --gid devpi --home-dir /var/lib/devpi --no-create-home devpi \
+    && mkdir -p /var/lib/regproxy /var/lib/devpi /var/cache/pacoloco /var/cache/apt-cacher-ng \
+       /var/log/apt-cacher-ng /run/apt-cacher-ng /exports /etc/gocache \
+    && chown -R gocache:gocache /var/lib/regproxy /var/cache/pacoloco /exports \
+    && chown -R devpi:devpi /var/lib/devpi \
+    && chown -R apt-cacher-ng:apt-cacher-ng /var/cache/apt-cacher-ng /var/log/apt-cacher-ng /run/apt-cacher-ng
+
+COPY --from=gateway-build /out/gocache /usr/local/bin/gocache
+COPY --from=pacoloco-build /out/pacoloco /usr/local/bin/pacoloco
+COPY --from=devpi-build /opt/devpi /opt/devpi
 COPY OCI/regproxy.yaml /etc/gocache/oci.yaml
 COPY gateway/docker/gocache.yaml /etc/gocache/gocache.yaml
+COPY docker/apt-cacher-ng/acng.conf /etc/apt-cacher-ng/acng.conf
+COPY docker/pacoloco.yaml /etc/pacoloco.yaml
+COPY docker/supervisord.conf /etc/supervisor/conf.d/gocache.conf
+COPY docker/entrypoint.sh /usr/local/sbin/gocache-entrypoint
 
-USER gocache
-WORKDIR /var/lib/regproxy
-VOLUME ["/var/lib/regproxy"]
+RUN chmod 0755 /usr/local/sbin/gocache-entrypoint
+
+VOLUME ["/var/lib/regproxy", "/var/lib/devpi", "/var/cache/apt-cacher-ng", "/var/cache/pacoloco", "/exports"]
 EXPOSE 8080
 
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
     CMD wget -qO- http://127.0.0.1:8080/v2/ >/dev/null || exit 1
 
-ENTRYPOINT ["/usr/local/bin/gocache"]
-CMD ["-config", "/etc/gocache/gocache.yaml"]
+ENTRYPOINT ["/usr/local/sbin/gocache-entrypoint"]
