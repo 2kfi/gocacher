@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -446,6 +447,39 @@ func TestDiskCacheIntegrityAndGarbageCollection(t *testing.T) {
 	}
 	if _, err := os.Stat(cache.objectPath("expired")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("expired metadata object still exists: %v", err)
+	}
+
+	// A live temporary download must survive cleanup even after its timestamp
+	// exceeds the abandoned-temp retention threshold.
+	part, err := os.CreateTemp(filepath.Dir(cache.objectPath("placeholder")), ".active.part")
+	if err != nil {
+		t.Fatal(err)
+	}
+	partPath := part.Name()
+	if err := part.Close(); err != nil {
+		t.Fatal(err)
+	}
+	oldTempTime := now.Add(-2 * time.Hour)
+	if err := os.Chtimes(partPath, oldTempTime, oldTempTime); err != nil {
+		t.Fatal(err)
+	}
+	cache.tempMu.Lock()
+	cache.temps[partPath] = struct{}{}
+	cache.tempMu.Unlock()
+	if err := cache.collect(now, time.Minute, time.Hour, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(partPath); err != nil {
+		t.Fatalf("active temporary download was removed: %v", err)
+	}
+	cache.tempMu.Lock()
+	delete(cache.temps, partPath)
+	cache.tempMu.Unlock()
+	if err := cache.collect(now, time.Minute, time.Hour, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(partPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("abandoned temporary file was not removed: %v", err)
 	}
 
 	if _, err := cache.store("corrupt", strings.NewReader("good"), 4, nil, true, "mirror"); err != nil {

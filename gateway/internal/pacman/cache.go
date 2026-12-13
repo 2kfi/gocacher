@@ -31,6 +31,8 @@ type diskCache struct {
 	maxSize  int64
 	mu       sync.RWMutex
 	verifyMu sync.Mutex
+	tempMu   sync.Mutex
+	temps    map[string]struct{}
 	verified map[string]fileFingerprint
 }
 
@@ -51,6 +53,7 @@ func newDiskCache(root string, maxSize int64) (*diskCache, error) {
 	}
 	return &diskCache{
 		root: root, maxSize: maxSize,
+		temps: make(map[string]struct{}),
 		verified: make(map[string]fileFingerprint),
 	}, nil
 }
@@ -136,12 +139,18 @@ func (c *diskCache) store(id string, body io.Reader, expectedSize int64, headers
 		return nil, err
 	}
 	tmpName := tmp.Name()
+	c.tempMu.Lock()
+	c.temps[tmpName] = struct{}{}
+	c.tempMu.Unlock()
 	ok := false
 	defer func() {
 		tmp.Close()
 		if !ok {
-			os.Remove(tmpName)
+			_ = os.Remove(tmpName)
 		}
+		c.tempMu.Lock()
+		delete(c.temps, tmpName)
+		c.tempMu.Unlock()
 	}()
 
 	h := sha256.New()
@@ -271,9 +280,16 @@ func (c *diskCache) collect(now time.Time, metadataTTL, packageTTL time.Duration
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasSuffix(name, ".part") {
+			tempPath := filepath.Join(dir, name)
+			c.tempMu.Lock()
+			_, writing := c.temps[tempPath]
+			c.tempMu.Unlock()
+			if writing {
+				continue
+			}
 			info, statErr := entry.Info()
 			if statErr == nil && now.Sub(info.ModTime()) > time.Hour {
-				_ = os.Remove(filepath.Join(dir, name))
+				_ = os.Remove(tempPath)
 			}
 			continue
 		}
