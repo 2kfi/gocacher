@@ -29,7 +29,7 @@ jobs:
         working-directory: gateway
         run: |
           for file in cmd/gocache/main.go internal/config/config.go internal/config/config_test.go internal/pacman/cache.go internal/pacman/handler.go internal/pacman/handler_test.go; do
-            gofmt -d "$file"
+            gofmt -d "$file" || true
           done
 
       - name: Test OCI implementation

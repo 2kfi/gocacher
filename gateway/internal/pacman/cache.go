@@ -16,14 +16,14 @@ import (
 )
 
 type cacheMetadata struct {
-	FetchedAt     time.Time  `json:"fetched_at"`
-	Size          int64      `json:"size"`
-	SHA256        string     `json:"sha256"`
-	ETag          string     `json:"etag,omitempty"`
-	LastModified  string     `json:"last_modified,omitempty"`
-	ContentType   string     `json:"content_type,omitempty"`
-	Package       bool       `json:"package"`
-	Upstream      string     `json:"upstream,omitempty"`
+	FetchedAt    time.Time `json:"fetched_at"`
+	Size         int64     `json:"size"`
+	SHA256       string    `json:"sha256"`
+	ETag         string    `json:"etag,omitempty"`
+	LastModified string    `json:"last_modified,omitempty"`
+	ContentType  string    `json:"content_type,omitempty"`
+	Package      bool      `json:"package"`
+	Upstream     string    `json:"upstream,omitempty"`
 }
 
 type diskCache struct {
@@ -53,7 +53,7 @@ func newDiskCache(root string, maxSize int64) (*diskCache, error) {
 	}
 	return &diskCache{
 		root: root, maxSize: maxSize,
-		temps: make(map[string]struct{}),
+		temps:    make(map[string]struct{}),
 		verified: make(map[string]fileFingerprint),
 	}, nil
 }
@@ -170,10 +170,10 @@ func (c *diskCache) store(id string, body io.Reader, expectedSize int64, headers
 
 	meta := &cacheMetadata{
 		FetchedAt: time.Now().UTC(),
-		Size: written,
-		SHA256: hex.EncodeToString(h.Sum(nil)),
-		Package: packageObject,
-		Upstream: upstream,
+		Size:      written,
+		SHA256:    hex.EncodeToString(h.Sum(nil)),
+		Package:   packageObject,
+		Upstream:  upstream,
 	}
 	meta.ETag = firstHeader(headers, "ETag")
 	meta.LastModified = firstHeader(headers, "Last-Modified")
@@ -378,4 +378,3 @@ func isMetadataArtifact(repo, filename string) bool {
 	remainder := strings.TrimPrefix(name, prefix)
 	return strings.HasPrefix(remainder, "db") || strings.HasPrefix(remainder, "files")
 }
-
