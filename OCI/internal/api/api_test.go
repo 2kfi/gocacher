@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,9 +23,10 @@ import (
 
 // fakeUpstream is a minimal registry used to exercise the read-through path.
 type fakeUpstream struct {
-	manifests map[string][]byte
-	blobs     map[string][]byte
-	requests  atomic.Int64
+	manifests       map[string][]byte
+	blobs           map[string][]byte
+	tagsUnavailable atomic.Bool
+	requests        atomic.Int64
 }
 
 func newFakeUpstream(t *testing.T) (*fakeUpstream, config.Upstream) {
@@ -48,6 +50,18 @@ func newFakeUpstream(t *testing.T) (*fakeUpstream, config.Upstream) {
 		p := strings.TrimPrefix(r.URL.Path, "/v2/")
 
 		switch {
+		case strings.HasSuffix(p, "/tags/list"):
+			if f.tagsUnavailable.Load() {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			tags := make([]string, 0, len(f.manifests))
+			for tag := range f.manifests { tags = append(tags, tag) }
+			sort.Strings(tags)
+			json.NewEncoder(w).Encode(map[string]any{
+				"name": strings.TrimSuffix(p, "/tags/list"),
+				"tags": tags,
+			})
 		case strings.Contains(p, "/manifests/"):
 			ref := p[strings.LastIndex(p, "/manifests/")+len("/manifests/"):]
 			body, ok := f.manifests[ref]
@@ -617,3 +631,67 @@ func TestUpstreamUnreachableIsBadGateway(t *testing.T) {
 }
 
 var _ = context.Background
+
+func TestTagsListFetchesColdUpstream(t *testing.T) {
+	_, up, srv := newTestAPI(t)
+	up.manifests["latest"] = []byte(`{"schemaVersion":2}`)
+	up.manifests["v1"] = []byte(`{"schemaVersion":2,"version":1}`)
+
+	status, _, body := get(t, srv, http.MethodGet, "/v2/library/cold/tags/list")
+	if status != http.StatusOK { t.Fatalf("status = %d, want 200: %s", status, body) }
+	var tr tagsResponse
+	if err := json.Unmarshal(body, &tr); err != nil { t.Fatalf("tags response is not JSON: %s", body) }
+	if len(tr.Tags) != 2 || tr.Tags[0] != "latest" || tr.Tags[1] != "v1" {
+		t.Fatalf("cold upstream tags = %v, want [latest v1]", tr.Tags)
+	}
+}
+
+
+func seedLocalTag(t *testing.T, a *API, repository, tag string) {
+	t.Helper()
+	repo, err := a.store.Repository("docker.io/" + repository)
+	if err != nil {
+		t.Fatalf("open local repository: %v", err)
+	}
+	if err := repo.Set(tag, digest.FromBytes([]byte("local-tag:"+tag)), "application/vnd.oci.image.manifest.v1+json"); err != nil {
+		t.Fatalf("seed local tag %q: %v", tag, err)
+	}
+}
+
+func TestTagsListMergesLocalAndUpstream(t *testing.T) {
+	a, up, srv := newTestAPI(t)
+	up.manifests["latest"] = []byte(`{"schemaVersion":2}`)
+	up.manifests["shared"] = []byte(`{"schemaVersion":2,"version":1}`)
+	seedLocalTag(t, a, "library/mixed", "local")
+	seedLocalTag(t, a, "library/mixed", "shared")
+
+	status, _, body := get(t, srv, http.MethodGet, "/v2/library/mixed/tags/list")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", status, body)
+	}
+	var tr tagsResponse
+	if err := json.Unmarshal(body, &tr); err != nil {
+		t.Fatalf("tags response is not JSON: %s", body)
+	}
+	if got, want := strings.Join(tr.Tags, ","), "latest,local,shared"; got != want {
+		t.Fatalf("merged tags = %q, want %q", got, want)
+	}
+}
+
+func TestTagsListFallsBackToLocalWhenUpstreamUnavailable(t *testing.T) {
+	a, up, srv := newTestAPI(t)
+	up.tagsUnavailable.Store(true)
+	seedLocalTag(t, a, "library/offline", "locally-pushed")
+
+	status, _, body := get(t, srv, http.MethodGet, "/v2/library/offline/tags/list")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", status, body)
+	}
+	var tr tagsResponse
+	if err := json.Unmarshal(body, &tr); err != nil {
+		t.Fatalf("tags response is not JSON: %s", body)
+	}
+	if got, want := strings.Join(tr.Tags, ","), "locally-pushed"; got != want {
+		t.Fatalf("local fallback tags = %q, want %q", got, want)
+	}
+}

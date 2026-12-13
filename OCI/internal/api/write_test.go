@@ -10,7 +10,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -94,7 +96,7 @@ func uploadBlob(t *testing.T, srv *httptest.Server, user, pass string, repo stri
 	}
 
 	finish, body := do(t, srv, http.MethodPut, loc+"?digest="+d.String(), user, pass, bytes.NewReader(content),
-		"Content-Type", "application/octet-stream")
+		"Content-Type", "application/octet-stream", "Content-Range", fmt.Sprintf("0-%d", len(content)-1))
 	if finish.StatusCode != http.StatusCreated {
 		t.Fatalf("upload finish: status = %d: %s", finish.StatusCode, body)
 	}
@@ -161,7 +163,7 @@ func TestUploadDigestIsVerified(t *testing.T) {
 	loc := resp.Header.Get("Location")
 
 	resp, body := do(t, srv, http.MethodPut, loc+"?digest="+claimed.String(), "alice", "secret",
-		bytes.NewReader(content), "Content-Type", "application/octet-stream")
+		bytes.NewReader(content), "Content-Type", "application/octet-stream", "Content-Range", fmt.Sprintf("0-%d", len(content)-1))
 
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("status = %d, want 400 for a mismatched digest", resp.StatusCode)
@@ -187,7 +189,7 @@ func TestUploadSizeIsVerified(t *testing.T) {
 
 	// Send 10 bytes but declare the digest of 100.
 	resp, body := do(t, srv, http.MethodPut, loc+"?digest="+d.String(), "alice", "secret",
-		bytes.NewReader(content[:10]), "Content-Type", "application/octet-stream")
+		bytes.NewReader(content[:10]), "Content-Type", "application/octet-stream", "Content-Range", "0-9")
 
 	if resp.StatusCode == http.StatusCreated {
 		t.Error("a short upload was accepted")
@@ -195,6 +197,75 @@ func TestUploadSizeIsVerified(t *testing.T) {
 	_ = body
 	if st.HasBlob(d) {
 		t.Error("a truncated blob was stored")
+	}
+}
+
+func TestFinalPutWithoutContentRangeRemainsSupported(t *testing.T) {
+	_, st, srv := newWriteAPI(t, "alice", "secret")
+	content := []byte("whole-blob upload without a range header")
+	d := digest.FromBytes(content)
+
+	resp, _ := do(t, srv, http.MethodPost, "/v2/team/app/blobs/uploads/", "alice", "secret", nil)
+	loc := resp.Header.Get("Location")
+	finish, body := do(t, srv, http.MethodPut, loc+"?digest="+d.String(), "alice", "secret",
+		bytes.NewReader(content), "Content-Type", "application/octet-stream")
+	if finish.StatusCode != http.StatusCreated {
+		t.Fatalf("whole-blob final PUT = %d, want 201: %s", finish.StatusCode, body)
+	}
+	if !st.HasBlob(d) {
+		t.Fatal("whole-blob upload without Content-Range was not stored")
+	}
+}
+
+func TestStartDoesNotWaitForBusySessionSweep(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	t.Cleanup(st.Flush)
+	uploads := newUploadStore(st, nil, 4, time.Hour, 0)
+	busy, err := uploads.Start("team/app")
+	if err != nil {
+		t.Fatalf("start first upload: %v", err)
+	}
+
+	busy.mu.Lock()
+	busy.updatedAt = time.Now().Add(-2 * time.Hour)
+	type startResult struct {
+		session *uploadSession
+		err     error
+	}
+	started := make(chan startResult, 1)
+	go func() {
+		session, err := uploads.Start("team/other")
+		started <- startResult{session: session, err: err}
+	}()
+
+	var second *uploadSession
+	select {
+	case result := <-started:
+		if result.err != nil {
+			busy.mu.Unlock()
+			t.Fatalf("start while another upload is busy: %v", result.err)
+		}
+		second = result.session
+	case <-time.After(2 * time.Second):
+		busy.mu.Unlock()
+		// Let a blocking implementation unwind before failing the test.
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+		}
+		t.Fatal("starting another upload blocked behind a busy session sweep")
+	}
+	busy.mu.Unlock()
+
+	uploads.Sweep()
+	if got := uploads.Count(); got != 1 {
+		t.Fatalf("active sessions after sweeping expired busy upload = %d, want 1", got)
+	}
+	if err := uploads.Cancel(second.id); err != nil {
+		t.Fatalf("cancel second upload: %v", err)
 	}
 }
 
@@ -215,7 +286,8 @@ func TestChunkedUpload(t *testing.T) {
 			end = len(content)
 		}
 		resp, body := do(t, srv, http.MethodPatch, loc, "alice", "secret",
-			bytes.NewReader(content[off:end]), "Content-Type", "application/octet-stream")
+			bytes.NewReader(content[off:end]), "Content-Type", "application/octet-stream",
+			"Content-Range", fmt.Sprintf("%d-%d", off, end-1))
 		if resp.StatusCode != http.StatusAccepted {
 			t.Fatalf("chunk at %d: status = %d: %s", off, resp.StatusCode, body)
 		}
@@ -263,7 +335,7 @@ func TestUploadCancel(t *testing.T) {
 	loc := resp.Header.Get("Location")
 
 	resp, _ = do(t, srv, http.MethodPatch, loc, "alice", "secret",
-		bytes.NewReader([]byte("partial")), "Content-Type", "application/octet-stream")
+		bytes.NewReader([]byte("partial")), "Content-Type", "application/octet-stream", "Content-Range", "0-6")
 	if resp.StatusCode != http.StatusAccepted {
 		t.Fatalf("patch: status = %d", resp.StatusCode)
 	}
@@ -515,3 +587,85 @@ func openBlob(t *testing.T, st *store.Store, d digest.Digest) ([]byte, digest.Di
 }
 
 var _ = upstream.ErrNotFound
+
+type failingUploadBody struct { sent bool }
+func (b *failingUploadBody) Read(p []byte) (int, error) {
+	if b.sent { return 0, io.EOF }
+	b.sent = true
+	return copy(p, []byte("bad")), io.ErrUnexpectedEOF
+}
+func (b *failingUploadBody) Close() error { return nil }
+
+func TestUnknownLengthPatchCannotExceedBlobLimit(t *testing.T) {
+	a, _, srv := newWriteAPI(t, "alice", "secret")
+	a.uploads.maxBlobBytes = 8
+	resp, _ := do(t, srv, http.MethodPost, "/v2/team/app/blobs/uploads/", "alice", "secret", nil)
+	loc := resp.Header.Get("Location")
+	tooLarge, _ := do(t, srv, http.MethodPatch, loc, "alice", "secret",
+		io.NopCloser(strings.NewReader("123456789")), "Content-Type", "application/octet-stream", "Content-Range", "0-8")
+	if tooLarge.StatusCode != http.StatusRequestEntityTooLarge { t.Fatalf("unknown-length PATCH = %d, want 413", tooLarge.StatusCode) }
+	valid, body := do(t, srv, http.MethodPatch, loc, "alice", "secret",
+		bytes.NewReader([]byte("12345678")), "Content-Type", "application/octet-stream", "Content-Range", "0-7")
+	if valid.StatusCode != http.StatusAccepted { t.Fatalf("retry PATCH = %d: %s", valid.StatusCode, body) }
+	d := digest.FromBytes([]byte("12345678"))
+	finish, finishBody := do(t, srv, http.MethodPut, loc+"?digest="+d.String(), "alice", "secret", nil)
+	if finish.StatusCode != http.StatusCreated { t.Fatalf("finish = %d: %s", finish.StatusCode, finishBody) }
+}
+
+func TestUnknownLengthFinalPutIsConsumedAndLimited(t *testing.T) {
+	a, _, srv := newWriteAPI(t, "alice", "secret")
+	a.uploads.maxBlobBytes = 8
+	resp, _ := do(t, srv, http.MethodPost, "/v2/team/app/blobs/uploads/", "alice", "secret", nil)
+	loc := resp.Header.Get("Location")
+	content := "unknown-length"
+	d := digest.FromBytes([]byte(content))
+	finish, _ := do(t, srv, http.MethodPut, loc+"?digest="+d.String(), "alice", "secret",
+		io.NopCloser(strings.NewReader(content)), "Content-Type", "application/octet-stream", "Content-Range", "0-13")
+	if finish.StatusCode != http.StatusRequestEntityTooLarge { t.Fatalf("unknown-length PUT = %d, want 413", finish.StatusCode) }
+	if got := a.ActiveUploads(); got != 0 { t.Fatalf("active uploads = %d, want 0", got) }
+}
+
+func TestFailedPatchRollsBackUnacknowledgedBytes(t *testing.T) {
+	a, _, srv := newWriteAPI(t, "alice", "secret")
+	resp, _ := do(t, srv, http.MethodPost, "/v2/team/app/blobs/uploads/", "alice", "secret", nil)
+	loc := resp.Header.Get("Location")
+	id := loc[strings.LastIndex(loc, "/")+1:]
+	session, err := a.uploads.Get(id, "team/app")
+	if err != nil { t.Fatalf("Get session: %v", err) }
+	req := httptest.NewRequest(http.MethodPatch, srv.URL+loc, nil)
+	req.Body = &failingUploadBody{}
+	req.Header.Set("Content-Range", "0-2")
+	rec := httptest.NewRecorder()
+	a.uploadAppend(rec, req, session)
+	session.mu.Unlock()
+	if rec.Code != http.StatusInternalServerError { t.Fatalf("PATCH = %d, want 500", rec.Code) }
+	if session.size != 0 { t.Fatalf("session size = %d, want 0", session.size) }
+	info, err := session.file.Stat()
+	if err != nil { t.Fatalf("stat upload temp: %v", err) }
+	if info.Size() != 0 { t.Fatalf("temp file size = %d, want 0", info.Size()) }
+}
+
+func TestConcurrentChunksAreSerializedAndRangeChecked(t *testing.T) {
+	_, _, srv := newWriteAPI(t, "alice", "secret")
+	resp, _ := do(t, srv, http.MethodPost, "/v2/team/app/blobs/uploads/", "alice", "secret", nil)
+	loc := resp.Header.Get("Location")
+	var wg sync.WaitGroup
+	statuses := make(chan int, 2)
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp, _ := do(t, srv, http.MethodPatch, loc, "alice", "secret",
+				bytes.NewReader([]byte("abc")), "Content-Type", "application/octet-stream", "Content-Range", "0-2")
+			statuses <- resp.StatusCode
+		}()
+	}
+	wg.Wait()
+	close(statuses)
+	accepted, rejected := 0, 0
+	for status := range statuses {
+		if status == http.StatusAccepted { accepted++ }
+		if status == http.StatusRequestedRangeNotSatisfiable { rejected++ }
+	}
+	if accepted != 1 || rejected != 1 { t.Fatalf("concurrent chunk statuses accepted=%d rejected=%d", accepted, rejected) }
+}

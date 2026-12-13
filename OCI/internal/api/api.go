@@ -232,9 +232,52 @@ func (a *API) handleTags(w http.ResponseWriter, r *http.Request, rt *route.Route
 		return
 	}
 
-	// TagNames is already sorted; the spec requires lexical ordering.
-	tags := paginate(repo.TagNames(), r.URL.Query().Get("n"), r.URL.Query().Get("last"))
+	// Local tags remain visible even when the upstream is unavailable. When
+	// both sources are available, expose their sorted, duplicate-free union.
+	tagNames := repo.TagNames()
+	if a.fetcher != nil {
+		up, ok := a.canonicalUpstream(rt)
+		if !ok {
+			writeError(w, r, http.StatusBadRequest, codeNameInvalid, "unknown upstream")
+			return
+		}
+		upstreamTags, err := a.fetcher.Tags(r.Context(), up, rt.Repository)
+		if err != nil {
+			if len(tagNames) == 0 {
+				switch {
+				case fetch.IsNotFound(err):
+					writeError(w, r, http.StatusNotFound, codeNameInvalid, "repository not known to upstream registry")
+				case fetch.IsUnauthorized(err):
+					writeError(w, r, http.StatusUnauthorized, codeUnauthorized, "upstream registry "+up.Name+" requires credentials that are not configured")
+				default:
+					a.log.Warn("upstream tag listing failed", "upstream", up.Name, "repo", rt.Repository, "err", err)
+					writeError(w, r, http.StatusBadGateway, codeUnsupported, "could not list upstream tags")
+				}
+				return
+			}
+			a.log.Warn("upstream tag listing failed; returning local tags", "upstream", up.Name, "repo", rt.Repository, "err", err)
+		} else {
+			tagNames = mergeTagNames(tagNames, upstreamTags)
+		}
+	}
+	tags := paginate(tagNames, r.URL.Query().Get("n"), r.URL.Query().Get("last"))
 	writeJSON(w, r, http.StatusOK, tagsResponse{Name: a.localName(rt), Tags: tags})
+}
+
+func mergeTagNames(local, upstream []string) []string {
+	seen := make(map[string]struct{}, len(local)+len(upstream))
+	merged := make([]string, 0, len(local)+len(upstream))
+	for _, group := range [][]string{local, upstream} {
+		for _, tag := range group {
+			if _, ok := seen[tag]; ok {
+				continue
+			}
+			seen[tag] = struct{}{}
+			merged = append(merged, tag)
+		}
+	}
+	sort.Strings(merged)
+	return merged
 }
 
 // localName returns the client-facing repository name, which includes the
