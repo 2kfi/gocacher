@@ -88,7 +88,6 @@ func TestGarbageCollectionExpiresMetadata(t *testing.T) {
 	}
 }
 
-
 func TestGarbageCollectionDoesNotDeletePinnedEntry(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, "signed")

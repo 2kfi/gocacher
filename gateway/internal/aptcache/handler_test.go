@@ -156,8 +156,8 @@ func TestInterruptedDownloadIsNotPublished(t *testing.T) {
 	h := newTestHandler(t, cfg)
 
 	first := get(t, h, "/apt/mirror.example.test/debian/pool/main/a/app.deb", nil)
-	if first.Code != http.StatusBadGateway {
-		t.Fatalf("interrupted status = %d, want 502", first.Code)
+	if first.Code != http.StatusOK || first.Body.String() != "short" {
+		t.Fatalf("interrupted stream status=%d body=%q; want partial streamed bytes without cache publication", first.Code, first.Body.String())
 	}
 	metas, _ := filepath.Glob(filepath.Join(cfg.CacheDir, "*.meta"))
 	if len(metas) != 0 {
