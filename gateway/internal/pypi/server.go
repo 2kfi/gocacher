@@ -453,6 +453,10 @@ func serveEntry(w http.ResponseWriter, r *http.Request, entry *cacheEntry, name 
 	if entry.etag != "" { w.Header().Set("ETag", entry.etag) }
 	if !entry.modified.IsZero() { w.Header().Set("Last-Modified", entry.modified.UTC().Format(http.TimeFormat)) }
 	w.Header().Set("Cache-Control", "public, max-age=300")
+	if entry.etag != "" && etagMatches(r.Header.Get("If-None-Match"), entry.etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	http.ServeContent(w, r, name, entry.modified, file)
 }
 

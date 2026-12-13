@@ -70,7 +70,7 @@ func TestSimpleJSONRewritesArtifactURLsAndPreservesMetadata(t *testing.T) {
 	defer upstream.Close()
 	s := testServer(t, upstream)
 
-	req := httptest.NewRequest(http.MethodGet, "/root/pypi/+simple/Demo.Project_/", nil)
+	req := httptest.NewRequest(http.MethodGet, "/root/pypi/+simple/Demo.Project/", nil)
 	req.Header.Set("Accept", "application/vnd.pypi.simple.v1+json")
 	rec := httptest.NewRecorder()
 	s.ServeHTTP(rec, req)
