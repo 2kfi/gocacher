@@ -26,8 +26,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && groupadd --system --gid 10001 gocache \
     && useradd --system --uid 10001 --gid gocache --home-dir /var/lib/regproxy --no-create-home gocache \
     && mkdir -p /var/lib/regproxy /var/cache/gocache/pypi /var/cache/gocache/apt /var/cache/pacoloco /exports /etc/gocache \
-    && chown -R gocache:gocache /var/lib/regproxy /var/cache/gocache /var/cache/pacoloco /exports \
-
+    && chown -R gocache:gocache /var/lib/regproxy /var/cache/gocache /var/cache/pacoloco /exports
 
 COPY --from=gateway-build /out/gocache /usr/local/bin/gocache
 COPY --from=pacoloco-build /out/pacoloco /usr/local/bin/pacoloco
