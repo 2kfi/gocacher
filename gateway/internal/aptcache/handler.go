@@ -62,7 +62,19 @@ type Handler struct {
 
 	flightMu sync.Mutex
 	flights  map[string]chan struct{}
-	gcMu     sync.RWMutex
+
+	// gcMu serializes metadata publication, collection, and the short file-open
+	// operation used to acquire a stable descriptor for cache hits.
+	gcMu sync.Mutex
+
+	pinMu sync.Mutex
+	pins  map[string]int
+
+	budgetMu sync.Mutex
+	diskUsed int64
+
+	tempMu      sync.Mutex
+	activeTemps map[string]struct{}
 }
 
 // New validates configuration and creates an APT handler. Mirror DNS targets
@@ -82,10 +94,12 @@ func newHandler(cfg Config, allowLocal bool) (*Handler, error) {
 		return nil, err
 	}
 	h := &Handler{
-		cfg:        cfg,
-		mirrors:    make(map[string][]mirror, len(cfg.Mirrors)),
-		allowLocal: allowLocal,
-		flights:    make(map[string]chan struct{}),
+		cfg:         cfg,
+		mirrors:     make(map[string][]mirror, len(cfg.Mirrors)),
+		allowLocal:  allowLocal,
+		flights:     make(map[string]chan struct{}),
+		pins:        make(map[string]int),
+		activeTemps: make(map[string]struct{}),
 	}
 	for host, upstreams := range cfg.Mirrors {
 		key := strings.ToLower(strings.TrimSuffix(host, "."))
@@ -107,7 +121,8 @@ func newHandler(cfg Config, allowLocal bool) (*Handler, error) {
 	}
 	h.client = &http.Client{
 		Transport: transport,
-		Timeout:   cfg.UpstreamTimeout,
+		// ResponseHeaderTimeout bounds upstream latency before headers. A total
+		// client timeout would abort legitimate multi-gigabyte package transfers.
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return errors.New("too many upstream redirects")
@@ -120,6 +135,15 @@ func newHandler(cfg Config, allowLocal bool) (*Handler, error) {
 	}
 	if err := os.MkdirAll(cfg.CacheDir, 0o750); err != nil {
 		return nil, fmt.Errorf("create APT cache directory: %w", err)
+	}
+	if err := h.cleanAbandonedTemps(); err != nil {
+		return nil, fmt.Errorf("clean abandoned APT downloads: %w", err)
+	}
+	if err := h.recountDiskUsage(); err != nil {
+		return nil, fmt.Errorf("inspect APT cache usage: %w", err)
+	}
+	if err := h.Collect(); err != nil {
+		return nil, fmt.Errorf("initialize APT cache collection: %w", err)
 	}
 	return h, nil
 }
@@ -270,6 +294,150 @@ func (h *Handler) allowedOrigin(target *url.URL) bool {
 		}
 	}
 	return false
+}
+
+// cleanAbandonedTemps removes temp files left by a previous process. This is
+// called once before the handler begins serving requests.
+func (h *Handler) cleanAbandonedTemps() error {
+	for _, pattern := range []string{".apt-download-*", ".apt-metadata-*"} {
+		files, err := filepath.Glob(filepath.Join(h.cfg.CacheDir, pattern))
+		if err != nil {
+			return err
+		}
+		for _, file := range files {
+			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (h *Handler) recountDiskUsage() error {
+	files, err := filepath.Glob(filepath.Join(h.cfg.CacheDir, "*.body"))
+	if err != nil {
+		return err
+	}
+	var used int64
+	for _, file := range files {
+		info, err := os.Stat(file)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		if info.Mode().IsRegular() {
+			used += info.Size()
+		}
+	}
+	h.budgetMu.Lock()
+	h.diskUsed = used
+	h.budgetMu.Unlock()
+	return nil
+}
+
+// reserveDisk reserves cache space before writing each chunk. Active staging
+// files and completed objects share one hard disk budget.
+func (h *Handler) reserveDisk(n int64) bool {
+	if n <= 0 || n > h.cfg.MaxCacheSize {
+		return false
+	}
+	h.budgetMu.Lock()
+	defer h.budgetMu.Unlock()
+	if h.diskUsed > h.cfg.MaxCacheSize-n {
+		return false
+	}
+	h.diskUsed += n
+	return true
+}
+
+func (h *Handler) releaseDisk(n int64) {
+	if n <= 0 {
+		return
+	}
+	h.budgetMu.Lock()
+	h.diskUsed -= n
+	if h.diskUsed < 0 {
+		h.diskUsed = 0
+	}
+	h.budgetMu.Unlock()
+}
+
+func (h *Handler) registerTemp(name string) {
+	h.tempMu.Lock()
+	h.activeTemps[name] = struct{}{}
+	h.tempMu.Unlock()
+}
+
+func (h *Handler) unregisterTemp(name string) {
+	h.tempMu.Lock()
+	delete(h.activeTemps, name)
+	h.tempMu.Unlock()
+}
+
+func (h *Handler) isActiveTemp(name string) bool {
+	h.tempMu.Lock()
+	_, ok := h.activeTemps[name]
+	h.tempMu.Unlock()
+	return ok
+}
+
+// pinEntry prevents collection from unlinking an object during revalidation or
+// before the request has opened its file descriptor.
+func (h *Handler) pinEntry(key string) (*cachedObject, func()) {
+	h.gcMu.Lock()
+	entry, err := h.loadEntry(key)
+	if err == nil && entry != nil {
+		h.pinMu.Lock()
+		h.pins[entry.Object]++
+		h.pinMu.Unlock()
+	}
+	h.gcMu.Unlock()
+	if entry == nil || err != nil {
+		return nil, func() {}
+	}
+	var once sync.Once
+	return entry, func() {
+		once.Do(func() {
+			h.pinMu.Lock()
+			if h.pins[entry.Object] <= 1 {
+				delete(h.pins, entry.Object)
+			} else {
+				h.pins[entry.Object]--
+			}
+			h.pinMu.Unlock()
+		})
+	}
+}
+
+func (h *Handler) isPinned(name string) bool {
+	h.pinMu.Lock()
+	ok := h.pins[name] > 0
+	h.pinMu.Unlock()
+	return ok
+}
+
+func hasDirective(header http.Header, wanted string) bool {
+	for _, value := range header.Values("Cache-Control") {
+		for _, directive := range strings.Split(value, ",") {
+			name := strings.TrimSpace(strings.SplitN(directive, "=", 2)[0])
+			if strings.EqualFold(name, wanted) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func requiresRevalidation(header http.Header) bool {
+	return hasDirective(header, "no-cache") ||
+		hasDirective(header, "must-revalidate") ||
+		hasDirective(header, "proxy-revalidate")
+}
+
+func requestNoStore(r *http.Request) bool {
+	return hasDirective(r.Header, "no-store")
 }
 
 // Ready verifies that the configured cache directory is writable. The
@@ -604,6 +772,134 @@ func cacheable(resp *http.Response) bool {
 		}
 	}
 	return true
+}
+
+// streamAndCache sends each upstream chunk to the client immediately while
+// staging a bounded copy. Only complete HTTP 200 responses are published.
+func (h *Handler) streamAndCache(w http.ResponseWriter, key, category string, resp *http.Response) error {
+	if resp.ContentLength > h.cfg.MaxCacheSize {
+		copyResponse(w, resp)
+		return nil
+	}
+	tmp, err := os.CreateTemp(h.cfg.CacheDir, ".apt-download-*")
+	if err != nil {
+		copyResponse(w, resp)
+		return err
+	}
+	tmpName := tmp.Name()
+	h.registerTemp(tmpName)
+
+	var staged int64
+	closed := false
+	committed := false
+	defer func() {
+		if !closed {
+			_ = tmp.Close()
+		}
+		h.unregisterTemp(tmpName)
+		if !committed {
+			_ = os.Remove(tmpName)
+			h.releaseDisk(staged)
+		}
+	}()
+
+	copyResponseHeaders(w, resp)
+	w.Header().Set("X-Gocache-Cache", "MISS")
+	w.WriteHeader(resp.StatusCode)
+
+	buf := make([]byte, 128*1024)
+	var received int64
+	cacheEnabled := true
+	disableCache := func() {
+		if !cacheEnabled {
+			return
+		}
+		cacheEnabled = false
+		_ = tmp.Close()
+		closed = true
+		_ = os.Remove(tmpName)
+		h.unregisterTemp(tmpName)
+		h.releaseDisk(staged)
+		staged = 0
+	}
+
+	for {
+		nr, readErr := resp.Body.Read(buf)
+		if nr > 0 {
+			chunk := buf[:nr]
+			if _, writeErr := w.Write(chunk); writeErr != nil {
+				return writeErr
+			}
+			received += int64(nr)
+			if cacheEnabled {
+				if !h.reserveDisk(int64(nr)) {
+					disableCache()
+				} else {
+					nw, writeErr := tmp.Write(chunk)
+					if nw > 0 {
+						staged += int64(nw)
+					}
+					if writeErr != nil || nw != nr {
+						if nw < nr {
+							h.releaseDisk(int64(nr - nw))
+						}
+						disableCache()
+					}
+				}
+			}
+		}
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			return readErr
+		}
+	}
+	if resp.ContentLength >= 0 && received != resp.ContentLength {
+		return fmt.Errorf("APT object length mismatch: received %d bytes, expected %d", received, resp.ContentLength)
+	}
+	if !cacheEnabled {
+		return nil
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		closed = true
+		return err
+	}
+	closed = true
+
+	now := time.Now()
+	objectName := key + "." + strconv.FormatInt(now.UnixNano(), 10) + ".body"
+	objectPath := filepath.Join(h.cfg.CacheDir, objectName)
+	entry := &cachedObject{
+		Object:      objectName,
+		Status:      http.StatusOK,
+		Header:      cloneHeader(resp.Header),
+		Size:        received,
+		Category:    category,
+		StoredAt:    now,
+		ValidatedAt: now,
+		ExpiresAt:   now.Add(h.ttl(category)),
+	}
+	if entry.Header.Get("Content-Length") == "" {
+		entry.Header.Set("Content-Length", strconv.FormatInt(received, 10))
+	}
+
+	h.gcMu.Lock()
+	if err := os.Rename(tmpName, objectPath); err != nil {
+		h.gcMu.Unlock()
+		return err
+	}
+	if err := h.writeEntry(key, entry); err != nil {
+		_ = os.Remove(objectPath)
+		h.gcMu.Unlock()
+		return err
+	}
+	h.gcMu.Unlock()
+	committed = true
+	return nil
 }
 
 func cloneHeader(src http.Header) http.Header {

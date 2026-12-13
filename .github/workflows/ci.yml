@@ -30,7 +30,8 @@ jobs:
           unformatted="$(find gateway -type f -name '*.go' -print0 | xargs -0 gofmt -l)"
           if [ -n "$unformatted" ]; then
             printf 'Go files need gofmt:\n%s\n' "$unformatted"
-            exit 1
+            find gateway -type f -name '*.go' -print0 | xargs -0 gofmt -d
+      exit 1
           fi
 
       - name: Test OCI implementation
