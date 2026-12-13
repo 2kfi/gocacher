@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadFileAndLegacyDevPIRoute(t *testing.T) {
@@ -40,7 +41,23 @@ pacman:
     multilib:
       architectures: [x86_64]
 apt:
-  backend: http://apt-cacher-ng:3142
+  enabled: true
+  prefix: /apt/
+  cache_dir: /var/cache/gocache/apt
+  max_cache_size: 53687091200
+  metadata_ttl: 5m
+  index_ttl: 30m
+  package_ttl: 8760h
+  metadata_stale_if_error: 30m
+  package_stale_if_error: 720h
+  upstream_timeout: 30m
+  dial_timeout: 10s
+  max_retries: 2
+  gc_interval: 15m
+  mirrors:
+    deb.debian.org:
+      - https://deb.debian.org
+      - https://ftp.debian.org
 pypi:
   prefix: /root/pypi/
   outside_url: https://packages.example.test
@@ -64,8 +81,14 @@ devpi:
 	if cfg.Pacman.Architectures["aarch64"].Paths["core"] != "core/os/aarch64" {
 		t.Fatalf("wrong aarch64 path: %#v", cfg.Pacman.Architectures["aarch64"])
 	}
-	if cfg.APT.Prefix != "/apt/" || !cfg.APT.StripPrefix {
-		t.Fatalf("unexpected APT defaults: %#v", cfg.APT)
+	if !cfg.APT.Enabled || cfg.APT.Prefix != "/apt/" || cfg.APT.CacheDir != "/var/cache/gocache/apt" {
+		t.Fatalf("unexpected native APT configuration: %#v", cfg.APT)
+	}
+	if cfg.APT.MaxCacheSize != 53687091200 || time.Duration(cfg.APT.MetadataTTL) != 5*time.Minute {
+		t.Fatalf("APT size or metadata TTL not loaded: %#v", cfg.APT)
+	}
+	if origins := cfg.APT.Mirrors["deb.debian.org"]; len(origins) != 2 || origins[0] != "https://deb.debian.org" {
+		t.Fatalf("APT mirror failover list = %#v", origins)
 	}
 	if cfg.PyPI.Prefix != "/root/pypi/" || cfg.PyPI.SearchPrefix != "/devpi/" {
 		t.Fatalf("unexpected native PyPI routes: %#v", cfg.PyPI)
@@ -140,7 +163,8 @@ func TestValidateRejectsUnavailableRepository(t *testing.T) {
 func TestValidateRejectsUnsafePrefixes(t *testing.T) {
 	for _, prefix := range []string{"/", "apt/", "/apt", "/apt//", "/apt/../"} {
 		cfg := validConfig()
-		cfg.APT = PackageProxy{Backend: "http://apt-cacher-ng:3142", Prefix: prefix, StripPrefix: true}
+		cfg.APT = validAPT()
+		cfg.APT.Prefix = prefix
 		if err := cfg.Validate(); err == nil {
 			t.Errorf("Validate accepted unsafe APT prefix %q", prefix)
 		}
@@ -157,14 +181,16 @@ func TestValidateRejectsUnsafePrefixes(t *testing.T) {
 func TestValidateRejectsReservedAndOverlappingPrefixes(t *testing.T) {
 	t.Run("reserved", func(t *testing.T) {
 		cfg := validConfig()
-		cfg.APT = PackageProxy{Backend: "http://apt-cacher-ng:3142", Prefix: "/v2/cache/", StripPrefix: true}
+		cfg.APT = validAPT()
+		cfg.APT.Prefix = "/v2/cache/"
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "reserved") {
 			t.Fatalf("expected reserved route error, got %v", err)
 		}
 	})
 	t.Run("overlap", func(t *testing.T) {
 		cfg := validConfig()
-		cfg.APT = PackageProxy{Backend: "http://apt-cacher-ng:3142", Prefix: "/root/pypi/extra/", StripPrefix: true}
+		cfg.APT = validAPT()
+		cfg.APT.Prefix = "/root/pypi/extra/"
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "overlap") {
 			t.Fatalf("expected overlapping prefix error, got %v", err)
 		}
@@ -220,10 +246,48 @@ func TestValidateRejectsLegacySearchURLPrefixMismatch(t *testing.T) {
 func TestValidateRejectsPrefixesThatNeedEscaping(t *testing.T) {
 	for _, prefix := range []string{"/café/", "/apt cache/"} {
 		cfg := validConfig()
-		cfg.APT = PackageProxy{Backend: "http://apt-cacher-ng:3142", Prefix: prefix, StripPrefix: true}
+		cfg.APT = validAPT()
+		cfg.APT.Prefix = prefix
 		if err := cfg.Validate(); err == nil {
 			t.Errorf("Validate accepted prefix %q", prefix)
 		}
+	}
+}
+
+func validAPT() APT {
+	apt := Default().APT
+	apt.Enabled = true
+	apt.Mirrors = map[string]MirrorList{
+		"deb.debian.org": {"https://deb.debian.org"},
+	}
+	return apt
+}
+
+func TestValidateRejectsLegacyAPTBackend(t *testing.T) {
+	cfg := validConfig()
+	cfg.APT.Backend = "http://apt-cacher-ng:3142"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "apt.backend has been removed") {
+		t.Fatalf("expected legacy APT migration error, got %v", err)
+	}
+}
+
+func TestValidateRejectsPrivateAPTUpstreams(t *testing.T) {
+	for _, upstream := range []string{"http://127.0.0.1:3142", "http://apt.internal", "http://localhost"} {
+		cfg := validConfig()
+		cfg.APT = validAPT()
+		cfg.APT.Mirrors["deb.debian.org"] = MirrorList{upstream}
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("Validate accepted private APT upstream %q", upstream)
+		}
+	}
+}
+
+func TestValidateRejectsCredentialsInAPTUpstream(t *testing.T) {
+	cfg := validConfig()
+	cfg.APT = validAPT()
+	cfg.APT.Mirrors["deb.debian.org"] = MirrorList{"https://user:secret@deb.debian.org"}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate accepted credentials in APT upstream")
 	}
 }
 
