@@ -10,8 +10,8 @@ services:
       - "${GOCACHE_PORT:-8080}:8080"
     environment:
       TZ: ${TZ:-UTC}
-      GOCACHE_PYPI_OUTSIDE_URL: ${GOCACHE_PYPI_OUTSIDE_URL:-http://localhost:8080}
-      GOCACHE_DEVPI_OUTSIDE_URL: ${GOCACHE_DEVPI_OUTSIDE_URL:-http://localhost:8080/devpi}
+      GOCACHE_PYPI_OUTSIDE_URL: "${GOCACHE_PYPI_OUTSIDE_URL:-http://localhost:${GOCACHE_PORT:-8080}}"
+      GOCACHE_DEVPI_OUTSIDE_URL: "${GOCACHE_DEVPI_OUTSIDE_URL:-http://localhost:${GOCACHE_PORT:-8080}/devpi}"
     volumes:
       - oci-cache:/var/lib/regproxy
       - devpi-data:/var/lib/devpi

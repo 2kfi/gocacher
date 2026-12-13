@@ -22,7 +22,7 @@ RUN python -m venv /opt/devpi && /opt/devpi/bin/pip install --no-cache-dir ./ser
 FROM python:3.13-slim-trixie AS runtime
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      apt-cacher-ng ca-certificates supervisor tzdata wget \
+      apt-cacher-ng ca-certificates supervisor tzdata util-linux wget \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 gocache \
     && useradd --system --uid 10001 --gid gocache --home-dir /var/lib/regproxy --no-create-home gocache \
