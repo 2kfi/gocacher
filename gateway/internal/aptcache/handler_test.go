@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -298,7 +299,7 @@ func TestExpirationAndStaleMetadataBound(t *testing.T) {
 	defer upstream.Close()
 	cfg := testConfig(upstream.URL)
 	cfg.MetadataTTL = time.Millisecond
-	cfg.MetadataStaleIfError = 20 * time.Millisecond
+	cfg.MetadataStaleIfError = time.Minute
 	cfg.MaxRetries = 0
 	h := newTestHandler(t, cfg)
 	urlPath := "/apt/mirror.example.test/debian/dists/stable/InRelease"
@@ -313,7 +314,25 @@ func TestExpirationAndStaleMetadataBound(t *testing.T) {
 		t.Fatalf("stale response status=%d cache=%q", stale.Code, stale.Header().Get("X-Gocache-Cache"))
 	}
 
-	time.Sleep(25 * time.Millisecond)
+	// Expire the stale allowance deterministically instead of relying on a
+	// sub-25ms sleep that can be exceeded by ordinary CI scheduling jitter.
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.Path = "/debian/dists/stable/InRelease"
+	key := cacheKey(target)
+	entry, unpin := h.pinEntry(key)
+	if entry == nil {
+		t.Fatal("expected metadata cache entry")
+	}
+	entry.ValidatedAt = time.Now().Add(-2 * time.Minute)
+	if err := h.writeEntry(key, entry); err != nil {
+		unpin()
+		t.Fatal(err)
+	}
+	unpin()
+
 	expired := get(t, h, urlPath, nil)
 	if expired.Code != http.StatusBadGateway {
 		t.Fatalf("over-age metadata status=%d, want 502", expired.Code)
