@@ -86,15 +86,15 @@ func Default() Config {
 	return Config{
 		Listen: ":8080",
 		Pacman: Pacman{
-			CacheDir: "/var/cache/gocache/pacman",
-			MaxCacheSize: 100 << 30,
-			MetadataTTL: "5m",
-			PackageTTL: "720h",
-			GCInterval: "30m",
-			RequestTimeout: "1h",
-			DialTimeout: "10s",
+			CacheDir:              "/var/cache/gocache/pacman",
+			MaxCacheSize:          100 << 30,
+			MetadataTTL:           "5m",
+			PackageTTL:            "720h",
+			GCInterval:            "30m",
+			RequestTimeout:        "1h",
+			DialTimeout:           "10s",
 			ResponseHeaderTimeout: "30s",
-			Retries: 2,
+			Retries:               2,
 			Architectures: map[string]Architecture{
 				"x86_64": {
 					Paths: map[string]string{
@@ -108,8 +108,8 @@ func Default() Config {
 				},
 			},
 			Repositories: map[string]Repository{
-				"core": {Architectures: []string{"x86_64", "aarch64"}},
-				"extra": {Architectures: []string{"x86_64", "aarch64"}},
+				"core":     {Architectures: []string{"x86_64", "aarch64"}},
+				"extra":    {Architectures: []string{"x86_64", "aarch64"}},
 				"multilib": {Architectures: []string{"x86_64"}},
 			},
 		},

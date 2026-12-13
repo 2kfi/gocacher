@@ -236,13 +236,13 @@ func validConfig() Config {
 		"x86_64": {
 			Mirrors: []string{"https://mirror.example"},
 			Paths: map[string]string{
-				"core": "core/os/x86_64",
+				"core":     "core/os/x86_64",
 				"multilib": "multilib/os/x86_64",
 			},
 		},
 	}
 	cfg.Pacman.Repositories = map[string]Repository{
-		"core": {Architectures: []string{"x86_64"}},
+		"core":     {Architectures: []string{"x86_64"}},
 		"multilib": {Architectures: []string{"x86_64"}},
 	}
 	return cfg
