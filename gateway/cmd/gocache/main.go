@@ -14,9 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/arkan/regproxy/gateway/internal/aptcache"
 	"github.com/arkan/regproxy/gateway/internal/config"
 	"github.com/arkan/regproxy/gateway/internal/gateway"
-	"github.com/arkan/regproxy/gateway/internal/packageproxy"
 	"github.com/arkan/regproxy/gateway/internal/pacman"
 	nativepypi "github.com/arkan/regproxy/gateway/internal/pypi"
 	"github.com/arkan/regproxy/internal/api"
@@ -95,11 +95,30 @@ func run() error {
 	go pacmanHandler.RunGC(ctx)
 
 	var aptHandler http.Handler
-	if cfg.APT.Backend != "" {
-		aptHandler, err = packageproxy.New(cfg.APT.Backend, cfg.APT.Prefix, cfg.APT.StripPrefix, "")
-		if err != nil {
-			return fmt.Errorf("configure apt backend: %w", err)
+	var aptCache *aptcache.Handler
+	if cfg.APT.Enabled {
+		mirrors := make(map[string][]string, len(cfg.APT.Mirrors))
+		for host, origins := range cfg.APT.Mirrors {
+			mirrors[host] = append([]string(nil), origins...)
 		}
+		aptCache, err = aptcache.New(aptcache.Config{
+			Prefix: cfg.APT.Prefix, CacheDir: cfg.APT.CacheDir,
+			MaxCacheSize:         cfg.APT.MaxCacheSize,
+			MetadataTTL:          time.Duration(cfg.APT.MetadataTTL),
+			IndexTTL:             time.Duration(cfg.APT.IndexTTL),
+			PackageTTL:           time.Duration(cfg.APT.PackageTTL),
+			MetadataStaleIfError: time.Duration(cfg.APT.MetadataStaleIfError),
+			PackageStaleIfError:  time.Duration(cfg.APT.PackageStaleIfError),
+			UpstreamTimeout:      time.Duration(cfg.APT.UpstreamTimeout),
+			DialTimeout:          time.Duration(cfg.APT.DialTimeout),
+			MaxRetries:           cfg.APT.MaxRetries,
+			GCInterval:           time.Duration(cfg.APT.GCInterval),
+			Mirrors:              mirrors,
+		})
+		if err != nil {
+			return fmt.Errorf("configure native APT cache: %w", err)
+		}
+		aptHandler = aptCache
 	}
 
 	pypiConfig, err := nativePyPIConfig(cfg)
@@ -119,6 +138,12 @@ func run() error {
 		APTPrefix: cfg.APT.Prefix, PyPIPrefix: pypiConfig.PublicPrefix,
 		DevPIPrefix: searchPrefix,
 	})
+
+	if aptCache != nil {
+		go aptCache.RunGC(ctx)
+		slog.Info("native APT cache enabled", "cache_dir", cfg.APT.CacheDir,
+			"max_cache_size", cfg.APT.MaxCacheSize, "mirrors", len(cfg.APT.Mirrors))
+	}
 
 	srv := &http.Server{
 		Addr: cfg.Listen, Handler: handler,
