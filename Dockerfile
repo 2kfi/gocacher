@@ -9,10 +9,14 @@ COPY OCI ./OCI
 COPY gateway ./gateway
 RUN cd gateway && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gocache ./cmd/gocache
 
-FROM golang:1.27-alpine AS pacoloco-build
+# Pacoloco uses go-sqlite3, which requires CGO. Build it against glibc;
+# the Debian runtime stage below provides a compatible libc.
+FROM golang:1.27-bookworm AS pacoloco-build
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/pacoloco
 COPY deps/pacoloco/ ./
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/pacoloco .
+RUN CGO_ENABLED=1 go build -trimpath -ldflags="-s -w" -o /out/pacoloco .
 
 FROM python:3.13-slim-trixie AS devpi-build
 WORKDIR /src/devpi
