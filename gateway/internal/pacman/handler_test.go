@@ -451,7 +451,7 @@ func TestDiskCacheIntegrityAndGarbageCollection(t *testing.T) {
 
 	// A live temporary download must survive cleanup even after its timestamp
 	// exceeds the abandoned-temp retention threshold.
-	part, err := os.CreateTemp(filepath.Dir(cache.objectPath("placeholder")), ".active.part")
+	part, err := os.CreateTemp(filepath.Dir(cache.objectPath("placeholder")), ".active-*.part")
 	if err != nil {
 		t.Fatal(err)
 	}
