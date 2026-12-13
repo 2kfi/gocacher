@@ -180,8 +180,8 @@ func TestSearchPaginationAndStaticNamespace(t *testing.T) {
 	upstream := httptest.NewServer(http.NotFoundHandler())
 	defer upstream.Close()
 	s := testServer(t, upstream)
-	s.search.replaceNames([]string{"alpha", "beta", "gamma"})
-	req := httptest.NewRequest(http.MethodGet, "/devpi/+search.json?q=a&per_page=1&page=2", nil)
+	s.search.replaceNames([]string{"alpha", "alpine", "alphabet", "superlib"})
+	req := httptest.NewRequest(http.MethodGet, "/devpi/+search.json?q=alp&per_page=1&page=2", nil)
 	rec := httptest.NewRecorder()
 	s.SearchHandler().ServeHTTP(rec, req)
 	var result searchResult
@@ -189,6 +189,13 @@ func TestSearchPaginationAndStaticNamespace(t *testing.T) {
 	if result.Total != 3 || result.Page != 2 || result.Pages != 3 || len(result.Results) != 1 {
 		t.Fatalf("pagination result = %+v", result)
 	}
+	substringReq := httptest.NewRequest(http.MethodGet, "/devpi/+search.json?q=lib", nil)
+	substringRec := httptest.NewRecorder()
+	s.SearchHandler().ServeHTTP(substringRec, substringReq)
+	var substringResult searchResult
+	if err := json.Unmarshal(substringRec.Body.Bytes(), &substringResult); err != nil { t.Fatal(err) }
+	if substringResult.Total != 1 || substringResult.Results[0].Name != "superlib" { t.Fatalf("substring project-name search = %+v", substringResult) }
+
 	root := httptest.NewRecorder()
 	s.SearchHandler().ServeHTTP(root, httptest.NewRequest(http.MethodGet, "/devpi/", nil))
 	if root.Code != http.StatusTemporaryRedirect || root.Header().Get("Location") != "/devpi/+search" {

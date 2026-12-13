@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 type searchProject struct {
@@ -57,6 +58,11 @@ type searchIndex struct {
 	mu            sync.RWMutex
 	file          string
 	projects      map[string]searchProject
+	termIndex     map[string]map[string]struct{}
+	prefixIndex   map[string]map[string]struct{}
+	projectTokens map[string][]string
+	nameGramIndex map[string]map[string]struct{}
+	projectNameGrams map[string][]string
 	namesComplete bool
 	refreshedAt   time.Time
 	initializing  bool
@@ -64,7 +70,7 @@ type searchIndex struct {
 }
 
 func newSearchIndex(file string) *searchIndex {
-	idx := &searchIndex{file: file, projects: make(map[string]searchProject), initializing: true}
+	idx := &searchIndex{file: file, projects: make(map[string]searchProject), termIndex: make(map[string]map[string]struct{}), prefixIndex: make(map[string]map[string]struct{}), projectTokens: make(map[string][]string), nameGramIndex: make(map[string]map[string]struct{}), projectNameGrams: make(map[string][]string), initializing: true}
 	raw, err := os.ReadFile(file)
 	if err != nil { return idx }
 	var snapshot searchSnapshot
@@ -75,7 +81,128 @@ func newSearchIndex(file string) *searchIndex {
 	idx.namesComplete = snapshot.NamesComplete
 	idx.refreshedAt = snapshot.RefreshedAt
 	idx.initializing = !snapshot.NamesComplete && len(idx.projects) == 0
+	idx.rebuildIndexLocked()
 	return idx
+}
+
+
+// searchTokens splits names and metadata into normalized Unicode word tokens.
+// A bounded term set keeps the in-memory inverted index predictable.
+func searchTokens(value string) []string {
+	fields := strings.FieldsFunc(strings.ToLower(value), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r)
+	})
+	seen := make(map[string]struct{}, 32)
+	tokens := make([]string, 0, 32)
+	for _, token := range fields {
+		if token == "" { continue }
+		if _, ok := seen[token]; ok { continue }
+		seen[token] = struct{}{}
+		tokens = append(tokens, token)
+		if len(tokens) >= 128 { break }
+	}
+	return tokens
+}
+
+func searchPrefix(token string) string {
+	runes := []rune(token)
+	if len(runes) > 3 { runes = runes[:3] }
+	return string(runes)
+}
+
+func (idx *searchIndex) rebuildIndexLocked() {
+	idx.termIndex = make(map[string]map[string]struct{})
+	idx.prefixIndex = make(map[string]map[string]struct{})
+	idx.projectTokens = make(map[string][]string, len(idx.projects))
+	idx.nameGramIndex = make(map[string]map[string]struct{})
+	idx.projectNameGrams = make(map[string][]string, len(idx.projects))
+	for key, project := range idx.projects { idx.addProjectIndex(key, project) }
+}
+
+func (idx *searchIndex) removeProjectIndex(key string) {
+	for _, token := range idx.projectTokens[key] {
+		if keys := idx.termIndex[token]; keys != nil {
+			delete(keys, key)
+			if len(keys) == 0 { delete(idx.termIndex, token) }
+		}
+		prefix := searchPrefix(token)
+		if keys := idx.prefixIndex[prefix]; keys != nil {
+			delete(keys, key)
+			if len(keys) == 0 { delete(idx.prefixIndex, prefix) }
+		}
+	}
+	delete(idx.projectTokens, key)
+	for _, gram := range idx.projectNameGrams[key] {
+		if keys := idx.nameGramIndex[gram]; keys != nil { delete(keys, key); if len(keys) == 0 { delete(idx.nameGramIndex, gram) } }
+	}
+	delete(idx.projectNameGrams, key)
+}
+
+func (idx *searchIndex) addProjectIndex(key string, project searchProject) {
+	text := project.Name
+	if project.MetadataIndexed { text += " " + project.Summary + " " + project.Description }
+	tokens := searchTokens(text)
+	idx.projectTokens[key] = tokens
+	grams := nameTrigrams(normalizeName(project.Name))
+	idx.projectNameGrams[key] = grams
+	for _, gram := range grams {
+		set := idx.nameGramIndex[gram]
+		if set == nil { set = make(map[string]struct{}); idx.nameGramIndex[gram] = set }
+		set[key] = struct{}{}
+	}
+	for _, token := range tokens {
+		set := idx.termIndex[token]
+		if set == nil { set = make(map[string]struct{}); idx.termIndex[token] = set }
+		set[key] = struct{}{}
+		prefix := searchPrefix(token)
+		prefixSet := idx.prefixIndex[prefix]
+		if prefixSet == nil { prefixSet = make(map[string]struct{}); idx.prefixIndex[prefix] = prefixSet }
+		prefixSet[key] = struct{}{}
+	}
+}
+
+func nameTrigrams(value string) []string {
+	runes := []rune(value)
+	if len(runes) < 3 { return nil }
+	seen := make(map[string]struct{}, len(runes)-2)
+	grams := make([]string, 0, len(runes)-2)
+	for i := 0; i+3 <= len(runes); i++ {
+		gram := string(runes[i:i+3])
+		if _, ok := seen[gram]; ok { continue }
+		seen[gram] = struct{}{}
+		grams = append(grams, gram)
+	}
+	return grams
+}
+
+func (idx *searchIndex) nameSubstringCandidates(word string) map[string]struct{} {
+	grams := nameTrigrams(word)
+	if len(grams) == 0 { return nil }
+	var candidates map[string]struct{}
+	for _, gram := range grams {
+		set := idx.nameGramIndex[gram]
+		if len(set) == 0 { return nil }
+		if candidates == nil {
+			candidates = make(map[string]struct{}, len(set))
+			for key := range set { candidates[key] = struct{}{} }
+			continue
+		}
+		for key := range candidates { if _, ok := set[key]; !ok { delete(candidates, key) } }
+		if len(candidates) == 0 { return nil }
+	}
+	for key := range candidates {
+		if project, ok := idx.projects[key]; !ok || !strings.Contains(normalizeName(project.Name), word) {
+			delete(candidates, key)
+		}
+	}
+	return candidates
+}
+
+func tokenMatches(tokens []string, query string) bool {
+	for _, token := range tokens {
+		if strings.HasPrefix(token, query) { return true }
+	}
+	return false
 }
 
 func (idx *searchIndex) replaceNames(names []string) {
@@ -91,6 +218,7 @@ func (idx *searchIndex) replaceNames(names []string) {
 		next[key] = project
 	}
 	idx.projects = next
+	idx.rebuildIndexLocked()
 	idx.namesComplete = true
 	idx.refreshedAt = time.Now().UTC()
 	idx.initializing = false
@@ -134,12 +262,14 @@ func (idx *searchIndex) applyMetadata(values []searchProject) {
 		if key == "" { continue }
 		current, ok := idx.projects[key]
 		if !ok { continue }
+		idx.removeProjectIndex(key)
 		current.Version = value.Version
 		current.Summary = value.Summary
 		current.Description = value.Description
 		current.MetadataIndexed = value.MetadataIndexed
 		current.UpdatedAt = value.UpdatedAt
 		idx.projects[key] = current
+		idx.addProjectIndex(key, current)
 	}
 	idx.lastError = ""
 	if err := idx.saveLocked(); err != nil { idx.lastError = "search index persistence unavailable" }
@@ -163,17 +293,41 @@ func (idx *searchIndex) saveLocked() error {
 
 func (idx *searchIndex) query(query string, page, perPage int, publicURL, publicPrefix string) searchResult {
 	q := strings.ToLower(strings.TrimSpace(query))
+	words := searchTokens(q)
 	normalizedQuery := normalizeName(q)
 	idx.mu.RLock()
-	matches := make([]searchProject, 0)
-	for _, project := range idx.projects {
-		name := strings.ToLower(project.Name)
-		metadata := strings.ToLower(project.Summary + " " + project.Description)
-		if q == "" || strings.Contains(name, q) ||
-			normalizedQuery != "" && strings.Contains(normalizeName(project.Name), normalizedQuery) ||
-			project.MetadataIndexed && strings.Contains(metadata, q) {
-			matches = append(matches, project)
+	candidates := make(map[string]struct{})
+	firstWord := true
+	if len(words) == 0 {
+		for key := range idx.projects { candidates[key] = struct{}{} }
+	} else {
+		for _, word := range words {
+			var wordCandidates map[string]struct{}
+			if len([]rune(word)) >= 3 {
+				prefixSet := idx.prefixIndex[searchPrefix(word)]
+				wordCandidates = make(map[string]struct{}, len(prefixSet))
+				for key := range prefixSet {
+					if tokenMatches(idx.projectTokens[key], word) { wordCandidates[key] = struct{}{} }
+				}
+			} else {
+				wordCandidates = make(map[string]struct{})
+				for key := range idx.termIndex[word] { wordCandidates[key] = struct{}{} }
+			}
+			for key := range idx.nameSubstringCandidates(word) { wordCandidates[key] = struct{}{} }
+			if firstWord {
+				for key := range wordCandidates { candidates[key] = struct{}{} }
+				firstWord = false
+			} else {
+				for key := range candidates {
+					if _, ok := wordCandidates[key]; !ok { delete(candidates, key) }
+				}
+			}
+			if len(candidates) == 0 { break }
 		}
+	}
+	matches := make([]searchProject, 0, len(candidates))
+	for key := range candidates {
+		if project, ok := idx.projects[key]; ok { matches = append(matches, project) }
 	}
 	coverage := searchCoverage{
 		Initializing: idx.initializing, NamesComplete: idx.namesComplete,
@@ -185,15 +339,25 @@ func (idx *searchIndex) query(query string, page, perPage int, publicURL, public
 	coverage.MetadataTotal = len(idx.projects)
 	idx.mu.RUnlock()
 
-	sort.Slice(matches, func(i, j int) bool {
-		a, b := strings.ToLower(matches[i].Name), strings.ToLower(matches[j].Name)
-		if q != "" {
-			if a == b { return a < b }
-			if a == q { return true }
-			if b == q { return false }
-			if strings.HasPrefix(a, q) && !strings.HasPrefix(b, q) { return true }
-			if strings.HasPrefix(b, q) && !strings.HasPrefix(a, q) { return false }
+	rank := func(project searchProject) int {
+		if normalizedQuery == "" || len(words) == 0 { return 3 }
+		name := normalizeName(project.Name)
+		switch {
+		case name == normalizedQuery:
+			return 0
+		case strings.HasPrefix(name, normalizedQuery):
+			return 1
+		case tokenMatches(searchTokens(project.Name), words[0]):
+			return 2
+		default:
+			return 3
 		}
+	}
+	sort.Slice(matches, func(i, j int) bool {
+		ri, rj := rank(matches[i]), rank(matches[j])
+		if ri != rj { return ri < rj }
+		a, b := strings.ToLower(matches[i].Name), strings.ToLower(matches[j].Name)
+		if a == b { return a < b }
 		return a < b
 	})
 	total := len(matches)
@@ -249,7 +413,7 @@ func (s *Server) refreshSearch(ctx context.Context) {
 	for _, project := range listing.Projects { names = append(names, project.Name) }
 	s.search.replaceNames(names)
 
-	candidates := s.search.metadataCandidates(s.cfg.MetadataPerRefresh, 30*24*time.Hour)
+	candidates := s.search.metadataCandidates(s.cfg.MetadataPerRefresh, s.cfg.ProjectTTL)
 	if len(candidates) == 0 { return }
 	type result struct { project searchProject }
 	jobs := make(chan searchProject)
@@ -419,4 +583,4 @@ func (s *Server) serveSearch(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const searchCSS = `:root{color-scheme:light dark;font:16px/1.55 system-ui,sans-serif}body{max-width:920px;margin:3rem auto;padding:0 1.2rem}h1{font-size:1.8rem;margin-bottom:.3rem}.muted{opacity:.72}form{display:flex;gap:.6rem;margin:1.5rem 0}input{flex:1;min-width:0;padding:.75rem;border:1px solid #8888;border-radius:.5rem;font:inherit}button{padding:.7rem 1rem;border:0;border-radius:.5rem;font:inherit;cursor:pointer}article{padding:1rem 0;border-bottom:1px solid #8885}article h2{font-size:1.1rem;margin:0}a{overflow-wrap:anywhere}nav{display:flex;gap:1rem;margin:1.5rem 0}`\n
+const searchCSS = `:root{color-scheme:light dark;font:16px/1.55 system-ui,sans-serif}body{max-width:920px;margin:3rem auto;padding:0 1.2rem}h1{font-size:1.8rem;margin-bottom:.3rem}.muted{opacity:.72}form{display:flex;gap:.6rem;margin:1.5rem 0}input{flex:1;min-width:0;padding:.75rem;border:1px solid #8888;border-radius:.5rem;font:inherit}button{padding:.7rem 1rem;border:0;border-radius:.5rem;font:inherit;cursor:pointer}article{padding:1rem 0;border-bottom:1px solid #8885}article h2{font-size:1.1rem;margin:0}a{overflow-wrap:anywhere}nav{display:flex;gap:1rem;margin:1.5rem 0}`
