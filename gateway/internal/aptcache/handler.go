@@ -238,7 +238,6 @@ func publicIP(ip net.IP) bool {
 		!ip.IsLinkLocalMulticast() && !ip.IsMulticast() && !ip.IsUnspecified()
 }
 
-
 // idleTimeoutConn applies an inactivity timeout to each upstream socket read.
 // Unlike http.Client.Timeout, it does not impose a maximum total download time.
 type idleTimeoutConn struct {

@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -441,7 +440,6 @@ func TestReadinessAndMethodValidation(t *testing.T) {
 	}
 }
 
-
 func TestNoStoreRequestBypassesExistingCache(t *testing.T) {
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -495,7 +493,6 @@ func TestUpstreamBodyReadHasInactivityTimeout(t *testing.T) {
 		t.Fatalf("timed-out upstream body was cached: entries=%d", len(metas))
 	}
 }
-
 
 func TestIfModifiedSinceRejectsOneSecondNewerCachedObject(t *testing.T) {
 	requested := time.Now().UTC().Truncate(time.Second)

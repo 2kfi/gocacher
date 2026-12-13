@@ -102,17 +102,17 @@ func run() error {
 		}
 		aptCache, err = aptcache.New(aptcache.Config{
 			Prefix: cfg.APT.Prefix, CacheDir: cfg.APT.CacheDir,
-			MaxCacheSize: cfg.APT.MaxCacheSize,
-			MetadataTTL: time.Duration(cfg.APT.MetadataTTL),
-			IndexTTL: time.Duration(cfg.APT.IndexTTL),
-			PackageTTL: time.Duration(cfg.APT.PackageTTL),
+			MaxCacheSize:         cfg.APT.MaxCacheSize,
+			MetadataTTL:          time.Duration(cfg.APT.MetadataTTL),
+			IndexTTL:             time.Duration(cfg.APT.IndexTTL),
+			PackageTTL:           time.Duration(cfg.APT.PackageTTL),
 			MetadataStaleIfError: time.Duration(cfg.APT.MetadataStaleIfError),
-			PackageStaleIfError: time.Duration(cfg.APT.PackageStaleIfError),
-			UpstreamTimeout: time.Duration(cfg.APT.UpstreamTimeout),
-			DialTimeout: time.Duration(cfg.APT.DialTimeout),
-			MaxRetries: cfg.APT.MaxRetries,
-			GCInterval: time.Duration(cfg.APT.GCInterval),
-			Mirrors: mirrors,
+			PackageStaleIfError:  time.Duration(cfg.APT.PackageStaleIfError),
+			UpstreamTimeout:      time.Duration(cfg.APT.UpstreamTimeout),
+			DialTimeout:          time.Duration(cfg.APT.DialTimeout),
+			MaxRetries:           cfg.APT.MaxRetries,
+			GCInterval:           time.Duration(cfg.APT.GCInterval),
+			Mirrors:              mirrors,
 		})
 		if err != nil {
 			return fmt.Errorf("configure native APT cache: %w", err)

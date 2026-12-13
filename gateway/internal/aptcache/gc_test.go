@@ -4,6 +4,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -83,5 +85,46 @@ func TestGarbageCollectionExpiresMetadata(t *testing.T) {
 	bodies, _ := filepath.Glob(filepath.Join(cfg.CacheDir, "*.body"))
 	if len(metas) != 0 || len(bodies) != 0 {
 		t.Fatalf("GC retained expired metadata: meta=%d body=%d", len(metas), len(bodies))
+	}
+}
+
+
+func TestGarbageCollectionDoesNotDeletePinnedEntry(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "signed")
+	}))
+	defer upstream.Close()
+	cfg := testConfig(upstream.URL)
+	cfg.MetadataTTL = time.Millisecond
+	cfg.MetadataStaleIfError = 0
+	h := newTestHandler(t, cfg)
+	publicPath := "/apt/mirror.example.test/debian/dists/stable/InRelease"
+	rec := get(t, h, publicPath, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("initial status = %d", rec.Code)
+	}
+	target, err := url.Parse(upstream.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target.Path = "/debian/dists/stable/InRelease"
+	key := cacheKey(target)
+	entry, unpin := h.pinEntry(key)
+	if entry == nil {
+		t.Fatal("expected cached entry")
+	}
+	time.Sleep(5 * time.Millisecond)
+	if err := h.Collect(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.CacheDir, entry.Object)); err != nil {
+		t.Fatalf("GC removed pinned body: %v", err)
+	}
+	unpin()
+	if err := h.Collect(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.CacheDir, entry.Object)); !os.IsNotExist(err) {
+		t.Fatalf("GC did not remove released expired body, stat error=%v", err)
 	}
 }

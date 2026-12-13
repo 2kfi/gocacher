@@ -68,7 +68,6 @@ func TestDisabledPackageBackendsReturnNotFound(t *testing.T) {
 	}
 }
 
-
 type aptReadyHandler struct {
 	err error
 }

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"path/filepath"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -15,11 +15,11 @@ import (
 )
 
 type Config struct {
-	Listen string       `yaml:"listen"`
-	OCI    OCI          `yaml:"oci"`
-	Pacman Pacman       `yaml:"pacman"`
-	APT    APT `yaml:"apt"`
-	PyPI   PyPI         `yaml:"pypi"`
+	Listen string `yaml:"listen"`
+	OCI    OCI    `yaml:"oci"`
+	Pacman Pacman `yaml:"pacman"`
+	APT    APT    `yaml:"apt"`
+	PyPI   PyPI   `yaml:"pypi"`
 	// DevPI is retained only to read legacy /devpi/ public URL configuration.
 	// It no longer starts or proxies to a devpi process.
 	DevPI PackageProxy `yaml:"devpi"`
@@ -137,15 +137,15 @@ func Default() Config {
 		Listen: ":8080",
 		APT: APT{
 			Prefix: "/apt/", CacheDir: "/var/cache/gocache/apt",
-			MaxCacheSize: 50 * 1024 * 1024 * 1024,
-			MetadataTTL: CacheDuration(5 * time.Minute),
-			IndexTTL: CacheDuration(30 * time.Minute),
-			PackageTTL: CacheDuration(365 * 24 * time.Hour),
+			MaxCacheSize:         50 * 1024 * 1024 * 1024,
+			MetadataTTL:          CacheDuration(5 * time.Minute),
+			IndexTTL:             CacheDuration(30 * time.Minute),
+			PackageTTL:           CacheDuration(365 * 24 * time.Hour),
 			MetadataStaleIfError: CacheDuration(30 * time.Minute),
-			PackageStaleIfError: CacheDuration(30 * 24 * time.Hour),
-			UpstreamTimeout: CacheDuration(30 * time.Minute),
-			DialTimeout: CacheDuration(10 * time.Second),
-			MaxRetries: 2, GCInterval: CacheDuration(15 * time.Minute),
+			PackageStaleIfError:  CacheDuration(30 * 24 * time.Hour),
+			UpstreamTimeout:      CacheDuration(30 * time.Minute),
+			DialTimeout:          CacheDuration(10 * time.Second),
+			MaxRetries:           2, GCInterval: CacheDuration(15 * time.Minute),
 		},
 		PyPI: PyPI{
 			Prefix: "/root/pypi/", SearchPrefix: "/devpi/",
