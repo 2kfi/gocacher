@@ -97,11 +97,14 @@ func Default() Config {
 			Retries:               2,
 			Architectures: map[string]Architecture{
 				"x86_64": {
+					Mirrors: nil,
 					Paths: map[string]string{
-						"core": "core/os/x86_64", "extra": "extra/os/x86_64", "multilib": "multilib/os/x86_64",
+						"core": "core/os/x86_64", "extra": "extra/os/x86_64",
+						"multilib": "multilib/os/x86_64",
 					},
 				},
 				"aarch64": {
+					Mirrors: nil,
 					Paths: map[string]string{
 						"core": "core/os/aarch64", "extra": "extra/os/aarch64",
 					},
