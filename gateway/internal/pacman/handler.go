@@ -156,13 +156,17 @@ func New(cfg config.Pacman) (*Handler, error) {
 			if len(via) >= 10 {
 				return errors.New("too many upstream redirects")
 			}
-			if _, ok := allowedOrigins[origin(req.URL)]; !ok {
+			if _, ok := h.allowedOrigins[origin(req.URL)]; !ok {
 				return fmt.Errorf("upstream redirect to unconfigured origin %q rejected", origin(req.URL))
 			}
 			return nil
 		},
 	}
 	return h, nil
+}
+
+func origin(u *url.URL) string {
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host)
 }
 
 func durationOr(value string, fallback time.Duration) (time.Duration, error) {
