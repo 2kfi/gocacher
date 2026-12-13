@@ -1,6 +1,6 @@
 # gocahcer
 
-A single-image, single-port package and container cache gateway. The OCI registry, native Go PyPI mirror, and native Go Pacman pull-through cache run in the gateway; APT continues to use Debian's apt-cacher-ng package.
+A single-image, single-port package and container cache gateway. The OCI registry, native Go APT cache, native Go PyPI mirror, and native Go Pacman pull-through cache run in the gateway.
 
 ## Services
 
@@ -11,7 +11,7 @@ A single-image, single-port package and container cache gateway. The OCI registr
 | `/devpi/+search` | Native Go search index | Local PyPI name and indexed-metadata search UI |
 | `/devpi/+search.json` | Native Go search index | Programmatic JSON search |
 | `/pacman/repos/{arch}/{repo}/` | Native Go cache in `gateway/internal/pacman/` | Lazy Arch Linux repository mirror with disk-backed package and metadata caching |
-| `/apt/` | Debian `apt-cacher-ng` | Debian/Ubuntu mirror-style cache |
+| `/apt/{mirror-host}/{repository-path}` | Native Go APT cache in `gateway/internal/aptcache` | Debian/Ubuntu disk-backed pull-through cache |
 
 Only the gateway is published on port 8080. Internal daemon ports and metrics remain private.
 
@@ -23,7 +23,7 @@ Start the AIO image:
 docker compose up -d --build
 ```
 
-Persistent volumes are created for the OCI store, PyPI cache and search index, apt-cacher-ng cache, native Pacman cache, and OCI export output.
+Persistent volumes are created for the OCI store, PyPI cache and search index, native APT object cache, native Pacman object cache, and OCI export output.
 
 To use the prebuilt image:
 
@@ -41,7 +41,7 @@ GOCACHE_PORT=8080 docker compose up -d
 
 `GOCACHE_DEVPI_OUTSIDE_URL` remains accepted during migration for deployments that already set it. It is no longer used to contact devpi; the search UI uses the local `/devpi/` route.
 
-Terminate TLS at the reverse proxy and forward requests to the gateway's single HTTP port. Do not publish the internal APT-cacher-ng port.
+Terminate TLS at the reverse proxy and forward requests to the gateway's single HTTP port. Do not publish internal service ports.
 
 ## pip configuration
 
@@ -138,7 +138,7 @@ Artifacts larger than the configured cache limit bypass disk storage and stream 
 
 ## Existing clients
 
-APT sources continue to use the existing mirror-style route:
+APT sources use the stable mirror-style route, with the mirror hostname explicitly configured in the gateway:
 
 ```text
 deb https://packages.example.test/apt/deb.debian.org/debian stable main
@@ -152,6 +152,62 @@ Server = https://packages.example.test/pacman/repos/$arch/$repo/
 
 For OCI clients, use the gateway as a registry mirror for Docker Hub, or use upstream prefixes for other registries as documented in [OCI/README.md](OCI/README.md).
 
+## APT mirror configuration
+
+The native APT cache preserves the public URL layout `/apt/{mirror-host}/{repository-path}`. The hostname in the URL is an allowlist key; it is never used as an arbitrary proxy destination.
+
+The bundled container configuration enables the service with an explicit mirror list:
+
+```yaml
+apt:
+  enabled: true
+  prefix: /apt/
+  cache_dir: /var/cache/gocache/apt
+  max_cache_size: 53687091200
+  metadata_ttl: 5m
+  index_ttl: 30m
+  package_ttl: 8760h
+  metadata_stale_if_error: 30m
+  package_stale_if_error: 720h
+  upstream_timeout: 30m
+  dial_timeout: 10s
+  max_retries: 2
+  gc_interval: 15m
+  mirrors:
+    deb.debian.org:
+      - https://deb.debian.org
+    security.debian.org:
+      - https://security.debian.org
+    archive.ubuntu.com:
+      - http://archive.ubuntu.com
+    security.ubuntu.com:
+      - http://security.ubuntu.com
+```
+
+A mirror key is the hostname clients put immediately after `/apt/`. Each value may be a single origin or an ordered list of failover origins. Origins must be absolute HTTP(S) origins without credentials, URL paths, query strings, or fragments. Loopback, private, link-local, and internal destinations are rejected both in configuration and at connection time; redirects are accepted only to configured origins.
+
+Debian example:
+
+```text
+deb https://packages.example.test/apt/deb.debian.org/debian stable main contrib non-free-firmware
+deb https://packages.example.test/apt/security.debian.org/debian-security stable-security main
+```
+
+Ubuntu example:
+
+```text
+deb https://packages.example.test/apt/archive.ubuntu.com/ubuntu noble main restricted universe multiverse
+deb https://packages.example.test/apt/security.ubuntu.com/ubuntu noble-security main restricted universe multiverse
+```
+
+The Go cache streams cache-miss bytes to the client and a bounded temporary file concurrently. Only a complete HTTP 200 object is atomically published. Partial HTTP 206 responses are never treated as full cached objects. GET, HEAD, Range, ETag, Last-Modified, conditional revalidation, concurrent request coalescing, mirror failover, and byte-preserving repository metadata are supported. Responses with unsupported `Vary` behavior are passed through rather than shared across clients.
+
+Metadata, package indexes, and immutable package artifacts have independent TTLs. By-hash paths are classified as indexes. When an origin is unavailable, stale copies may be used only within the configured stale-if-error window; responses requiring revalidation are not served stale. `max_cache_size` accounts for active staged bytes as well as completed objects, while periodic collection expires entries and evicts least-recently-used objects. The native readiness check is `/healthz/apt`.
+
+### Migration from apt-cacher-ng
+
+Remove the old `apt.backend`, `apt.strip_prefix`, and `apt-cacher-ng` cache volume settings. Configure `apt.enabled`, `apt.cache_dir`, TTLs, and explicit `apt.mirrors` as shown above. Existing client-visible `/apt/{mirror-host}/...` URLs remain unchanged. The new cache starts empty; the old apt-cacher-ng on-disk cache is not imported. Mount persistent storage at `/var/cache/gocache/apt`.
+
 ## Migration from devpi
 
 The native service replaces `devpi-server` and `devpi-web` while retaining the client-facing routes `/root/pypi/+simple/` and `/devpi/+search`. The existing `GOCACHE_PYPI_OUTSIDE_URL` remains the public origin setting. The legacy `GOCACHE_DEVPI_OUTSIDE_URL` is still accepted for configuration compatibility, but no devpi backend is started.
@@ -162,7 +218,7 @@ Features intentionally outside this replacement include private hosted indexes, 
 
 ## Upstream code and build
 
-Pacman and PyPI are implemented directly in the Go gateway. They do not require external daemons, Git submodules, Python, CGO, or a separate build stage. APT continues to use Debian's maintained `apt-cacher-ng` package.
+APT, PyPI, and Pacman are native Go services built into the gateway. They do not require external daemons, Git submodules, Python, CGO, or separate package-cache build stages.
 
 Build locally:
 
@@ -172,7 +228,7 @@ cd gocahcer
 docker compose build
 ```
 
-The gateway builds with `CGO_ENABLED=0`. CI tests the OCI implementation and gateway (including native PyPI and Pacman), runs race and vet checks, and builds the final image.
+The gateway builds with `CGO_ENABLED=0`. CI checks Go formatting, OCI and gateway tests (including native APT, PyPI, and Pacman), race tests, vet, the production gateway build, and the final container image.
 
 ## OCI note
 
