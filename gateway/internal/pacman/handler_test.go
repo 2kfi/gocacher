@@ -115,6 +115,7 @@ func TestDatabaseSignatureAndPackageBytesAreCachedUnmodified(t *testing.T) {
 		"/core/os/x86_64/core.db":                          "signed-db-bytes",
 		"/core/os/x86_64/core.db.sig":                      "db-signature-bytes",
 		"/core/os/x86_64/pkg-1.2-1-x86_64.pkg.tar.zst":     "compressed-package-bytes",
+		"/core/os/x86_64/oldpkg-1.0-1-x86_64.pkg.tar.xz":   "old-package-bytes",
 		"/core/os/x86_64/pkg-1.2-1-x86_64.pkg.tar.zst.sig": "package-signature-bytes",
 	}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -485,21 +486,33 @@ func TestDiskCacheIntegrityAndGarbageCollection(t *testing.T) {
 	if _, err := cache.store("corrupt", strings.NewReader("good"), 4, nil, true, "mirror"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(cache.objectPath("corrupt"), []byte("evil"), 0o600); err != nil {
+	valid, _, err := cache.open("corrupt")
+	if err != nil {
 		t.Fatal(err)
 	}
-	future := now.Add(time.Second)
-	if err := os.Chtimes(cache.objectPath("corrupt"), future, future); err != nil {
+	_ = valid.Close()
+	corruptMetaBytes, err := os.ReadFile(cache.metadataPath("corrupt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var corruptMeta cacheMetadata
+	if err := json.Unmarshal(corruptMetaBytes, &corruptMeta); err != nil {
+		t.Fatal(err)
+	}
+	// Tampering only with the sidecar digest must invalidate the in-memory
+	// fingerprint shortcut and force the object checksum to be revalidated.
+	corruptMeta.SHA256 = strings.Repeat("0", 64)
+	if err := writeJSONAtomic(cache.metadataPath("corrupt"), &corruptMeta); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := cache.open("corrupt"); err == nil {
-		t.Fatal("checksum corruption was not detected")
+		t.Fatal("metadata digest tampering was not detected")
 	}
 	if _, err := os.Stat(cache.objectPath("corrupt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("corrupt object was not removed: %v", err)
 	}
 
-	// Enforce the size limit by evicting the least recently accessed object.
+	// Enforce the size limit by evicting the oldest cached object.
 	if _, err := cache.store("old", strings.NewReader("1234"), 4, nil, true, "mirror"); err != nil {
 		t.Fatal(err)
 	}
@@ -525,11 +538,18 @@ func TestDiskCacheIntegrityAndGarbageCollection(t *testing.T) {
 }
 
 func TestMetadataAndPackageSignaturePolicies(t *testing.T) {
-	if !isMetadataArtifact("core", "core.db.sig") ||
-		!isMetadataArtifact("extra", "extra.files.tar.zst.sig") {
-		t.Fatal("repository database signatures must use metadata policy")
+	if isPackageArtifact("core.db") || isPackageArtifact("core.db.sig") ||
+		isPackageArtifact("extra.files.tar.zst.sig") || isPackageArtifact("lastupdate") {
+		t.Fatal("repository metadata and signatures must use metadata policy")
 	}
-	if isMetadataArtifact("core", "glibc-2.1-1-x86_64.pkg.tar.zst.sig") {
-		t.Fatal("package signatures must use immutable package policy")
+	for _, filename := range []string{
+		"glibc-2.1-1-x86_64.pkg.tar.zst",
+		"glibc-2.1-1-x86_64.pkg.tar.zst.sig",
+		"oldpkg-1.0-1-x86_64.pkg.tar.xz",
+		"oldpkg-1.0-1-x86_64.pkg.tar.gz",
+	} {
+		if !isPackageArtifact(filename) {
+			t.Errorf("%s must use immutable package policy", filename)
+		}
 	}
 }

@@ -376,7 +376,6 @@ func (h *Handler) serveCached(w http.ResponseWriter, r *http.Request, rt route, 
 		w.WriteHeader(http.StatusNotModified)
 		return true
 	}
-	_ = os.Chtimes(h.cache.objectPath(rt.id), time.Now(), time.Now())
 	http.ServeContent(w, r, path.Base(rt.filename), modTime, file)
 	return true
 }
@@ -468,7 +467,7 @@ func (h *Handler) fetchToCache(ctx context.Context, rt route, old *cacheMetadata
 				return fetchResult{}
 			case resp.StatusCode == http.StatusOK:
 				meta, storeErr := h.cache.store(rt.id, resp.Body, resp.ContentLength, resp.Header,
-					!isMetadataArtifact(rt.repo, rt.filename), rawMirror)
+					isPackageArtifact(rt.filename), rawMirror)
 				_ = resp.Body.Close()
 				cancel()
 				if storeErr == nil && meta != nil {

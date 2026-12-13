@@ -90,6 +90,11 @@ devpi:
 
 func TestDefaultPacmanRepositoryMatrix(t *testing.T) {
 	cfg := Default()
+	for arch, architecture := range cfg.Pacman.Architectures {
+		if len(architecture.Mirrors) != 0 {
+			t.Fatalf("default Go configuration must not hardcode mirror URLs for %s", arch)
+		}
+	}
 	if !contains(cfg.Pacman.Repositories["core"].Architectures, "x86_64") ||
 		!contains(cfg.Pacman.Repositories["core"].Architectures, "aarch64") {
 		t.Fatal("core must support x86_64 and aarch64")
@@ -197,6 +202,12 @@ func TestValidateRejectsInvalidPackageBackendAndOutsideURL(t *testing.T) {
 func validConfig() Config {
 	cfg := Default()
 	cfg.OCI.ConfigFile = "oci.yaml"
+	x86 := cfg.Pacman.Architectures["x86_64"]
+	x86.Mirrors = []string{"https://geo.mirror.pkgbuild.com", "https://mirrors.kernel.org/archlinux"}
+	cfg.Pacman.Architectures["x86_64"] = x86
+	arm := cfg.Pacman.Architectures["aarch64"]
+	arm.Mirrors = []string{"https://mirror.archlinuxarm.org"}
+	cfg.Pacman.Architectures["aarch64"] = arm
 	return cfg
 }
 

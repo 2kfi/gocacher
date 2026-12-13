@@ -82,17 +82,14 @@ func Default() Config {
 			Retries:               2,
 			Architectures: map[string]Architecture{
 				"x86_64": {
-					Mirrors: []string{
-						"https://geo.mirror.pkgbuild.com",
-						"https://mirrors.kernel.org/archlinux",
-					},
+					Mirrors: nil,
 					Paths: map[string]string{
 						"core": "core/os/x86_64", "extra": "extra/os/x86_64",
 						"multilib": "multilib/os/x86_64",
 					},
 				},
 				"aarch64": {
-					Mirrors: []string{"https://mirror.archlinuxarm.org"},
+					Mirrors: nil,
 					Paths: map[string]string{
 						"core": "core/os/aarch64", "extra": "extra/os/aarch64",
 					},

@@ -39,6 +39,7 @@ type diskCache struct {
 type fileFingerprint struct {
 	size    int64
 	modTime int64
+	digest  string
 }
 
 func newDiskCache(root string, maxSize int64) (*diskCache, error) {
@@ -108,7 +109,7 @@ func (c *diskCache) open(id string) (*os.File, *cacheMetadata, error) {
 }
 
 func (c *diskCache) verify(id string, file *os.File, info os.FileInfo, digest string) error {
-	fingerprint := fileFingerprint{size: info.Size(), modTime: info.ModTime().UnixNano()}
+	fingerprint := fileFingerprint{size: info.Size(), modTime: info.ModTime().UnixNano(), digest: digest}
 	c.verifyMu.Lock()
 	defer c.verifyMu.Unlock()
 	if known, ok := c.verified[id]; ok && known == fingerprint {
@@ -194,7 +195,7 @@ func (c *diskCache) store(id string, body io.Reader, expectedSize int64, headers
 	info, err := os.Stat(c.objectPath(id))
 	if err == nil {
 		c.verifyMu.Lock()
-		c.verified[id] = fileFingerprint{size: info.Size(), modTime: info.ModTime().UnixNano()}
+		c.verified[id] = fileFingerprint{size: info.Size(), modTime: info.ModTime().UnixNano(), digest: meta.SHA256}
 		c.verifyMu.Unlock()
 	}
 	ok = true
@@ -368,13 +369,10 @@ func parseHeaderTime(value string, fallback time.Time) time.Time {
 	return fallback
 }
 
-func isMetadataArtifact(repo, filename string) bool {
+// isPackageArtifact recognizes versioned Arch package archives and their
+// detached signatures. All other repository files use the short metadata TTL.
+func isPackageArtifact(filename string) bool {
 	name := filepath.Base(filename)
 	name = strings.TrimSuffix(name, ".sig")
-	prefix := repo + "."
-	if !strings.HasPrefix(name, prefix) {
-		return false
-	}
-	remainder := strings.TrimPrefix(name, prefix)
-	return strings.HasPrefix(remainder, "db") || strings.HasPrefix(remainder, "files")
+	return strings.Contains(name, ".pkg.tar.") || strings.HasSuffix(name, ".pkg.tar")
 }
