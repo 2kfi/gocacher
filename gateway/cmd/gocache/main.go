@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -17,6 +18,7 @@ import (
 	"github.com/arkan/regproxy/gateway/internal/gateway"
 	"github.com/arkan/regproxy/gateway/internal/packageproxy"
 	"github.com/arkan/regproxy/gateway/internal/pacman"
+	nativepypi "github.com/arkan/regproxy/gateway/internal/pypi"
 	"github.com/arkan/regproxy/internal/api"
 	"github.com/arkan/regproxy/internal/auth"
 	ociconfig "github.com/arkan/regproxy/internal/config"
@@ -46,13 +48,13 @@ func run() error {
 	if err != nil { return err }
 	defer st.Flush()
 
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	metricsCollector := metrics.New(st)
 	up, err := upstream.New(ociCfg, slog.Default(), metricsCollector)
 	if err != nil { return err }
 
-	// The unified server uses the same fail-closed write-authentication policy
-	// as the standalone OCI server. A missing or unreadable htpasswd file keeps
-	// pulls available but disables pushes.
 	authn := auth.Disabled()
 	if ociCfg.Auth.HtpasswdFile != "" {
 		loaded, loadErr := auth.New(ociCfg.Auth.HtpasswdFile)
@@ -60,11 +62,9 @@ func run() error {
 		case loadErr == nil:
 			authn = loaded
 		case errors.Is(loadErr, os.ErrNotExist):
-			slog.Warn("htpasswd file not found; OCI write access is disabled",
-				"path", ociCfg.Auth.HtpasswdFile)
+			slog.Warn("htpasswd file not found; OCI write access is disabled", "path", ociCfg.Auth.HtpasswdFile)
 		default:
-			slog.Error("could not read htpasswd; OCI write access is disabled",
-				"path", ociCfg.Auth.HtpasswdFile, "err", loadErr)
+			slog.Error("could not read htpasswd; OCI write access is disabled", "path", ociCfg.Auth.HtpasswdFile, "err", loadErr)
 		}
 	}
 	if authn.Enabled() {
@@ -83,25 +83,24 @@ func run() error {
 	pacmanHandler, err := pacman.New(cfg.Pacman)
 	if err != nil { return err }
 
-	var aptHandler, pypiHandler, devpiHandler http.Handler
+	var aptHandler http.Handler
 	if cfg.APT.Backend != "" {
 		aptHandler, err = packageproxy.New(cfg.APT.Backend, cfg.APT.Prefix, cfg.APT.StripPrefix, "")
 		if err != nil { return fmt.Errorf("configure apt backend: %w", err) }
 	}
-	if cfg.PyPI.Backend != "" {
-		pypiHandler, err = packageproxy.New(cfg.PyPI.Backend, cfg.PyPI.Prefix, cfg.PyPI.StripPrefix, cfg.PyPI.OutsideURL)
-		if err != nil { return fmt.Errorf("configure pypi backend: %w", err) }
-	}
-	if cfg.DevPI.Backend != "" {
-		devpiHandler, err = packageproxy.New(cfg.DevPI.Backend, cfg.DevPI.Prefix, cfg.DevPI.StripPrefix, cfg.DevPI.OutsideURL)
-		if err != nil { return fmt.Errorf("configure devpi web backend: %w", err) }
-	}
 
+	pypiConfig, err := nativePyPIConfig(cfg)
+	if err != nil { return err }
+	pypiServer, err := nativepypi.New(pypiConfig)
+	if err != nil { return fmt.Errorf("configure native PyPI mirror: %w", err) }
+	pypiServer.Start(ctx)
+
+	searchPrefix := pypiConfig.SearchPrefix
 	handler := gateway.New(gateway.Routes{
 		OCI: registry.Handler(), Pacman: pacmanHandler,
-		APT: aptHandler, PyPI: pypiHandler, DevPI: devpiHandler,
-		APTPrefix: cfg.APT.Prefix, PyPIPrefix: cfg.PyPI.Prefix,
-		DevPIPrefix: cfg.DevPI.Prefix,
+		APT: aptHandler, PyPI: pypiServer, DevPI: pypiServer.SearchHandler(),
+		APTPrefix: cfg.APT.Prefix, PyPIPrefix: pypiConfig.PublicPrefix,
+		DevPIPrefix: searchPrefix,
 	})
 
 	srv := &http.Server{
@@ -109,11 +108,7 @@ func run() error {
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout: 120 * time.Second,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
-	// Keep the operational services enabled in the unified gateway too: without
-	// this collector, the configured OCI store size and age limits are ignored.
 	collector := gc.New(st, ociCfg, slog.Default(), metricsCollector)
 	if ociCfg.GCInterval > 0 {
 		go collector.CollectForever(ctx)
@@ -122,7 +117,6 @@ func run() error {
 		slog.Info("OCI garbage collection disabled")
 	}
 
-	// Access history is persisted off the request path and flushed at shutdown.
 	go func() {
 		ticker := time.NewTicker(5 * time.Minute)
 		defer ticker.Stop()
@@ -130,14 +124,11 @@ func run() error {
 			select {
 			case <-ctx.Done(): return
 			case <-ticker.C:
-				if err := st.SaveAccess(); err != nil {
-					slog.Warn("could not persist OCI access table", "err", err)
-				}
+				if err := st.SaveAccess(); err != nil { slog.Warn("could not persist OCI access table", "err", err) }
 			}
 		}
 	}()
 
-	// Abandoned upload sessions must not leave temporary files indefinitely.
 	go func() {
 		ticker := time.NewTicker(time.Hour)
 		defer ticker.Stop()
@@ -149,7 +140,6 @@ func run() error {
 		}
 	}()
 
-	// Metrics stay on their separate listener, matching the standalone server.
 	if ociCfg.Metrics.Listen != "" {
 		mux := http.NewServeMux()
 		mux.Handle("/metrics", metricsCollector.Handler())
@@ -173,11 +163,36 @@ func run() error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
-			return fmt.Errorf("shutdown: %w", err)
-		}
-		// Wait for asynchronous tag-index writes and save access history.
+		if err := srv.Shutdown(shutdownCtx); err != nil { return fmt.Errorf("shutdown: %w", err) }
 		st.Flush()
 		return nil
 	}
+}
+
+func nativePyPIConfig(cfg config.Config) (nativepypi.Config, error) {
+	result := nativepypi.DefaultConfig()
+	result.PublicPrefix = cfg.PyPI.Prefix
+	result.SearchPrefix = cfg.PyPI.SearchPrefix
+	result.PublicURL = cfg.PyPI.OutsideURL
+	if result.PublicURL == "" && cfg.DevPI.OutsideURL != "" {
+		if legacy, err := url.Parse(cfg.DevPI.OutsideURL); err == nil {
+			result.PublicURL = legacy.Scheme + "://" + legacy.Host
+		}
+	}
+	if cfg.PyPI.UpstreamIndexURL != "" { result.IndexURL = cfg.PyPI.UpstreamIndexURL }
+	if cfg.PyPI.MetadataURL != "" { result.MetadataURL = cfg.PyPI.MetadataURL }
+	if cfg.PyPI.ArtifactOrigin != "" { result.ArtifactOrigin = cfg.PyPI.ArtifactOrigin }
+	if cfg.PyPI.CacheDir != "" { result.CacheDir = cfg.PyPI.CacheDir }
+	if cfg.PyPI.SearchIndexFile != "" { result.SearchIndexFile = cfg.PyPI.SearchIndexFile }
+	if cfg.PyPI.MaxCacheSize != 0 { result.MaxCacheBytes = cfg.PyPI.MaxCacheSize }
+	if cfg.PyPI.MaxArtifactSize != 0 { result.MaxArtifactBytes = cfg.PyPI.MaxArtifactSize }
+	var err error
+	if result.IndexTTL, err = config.Duration(cfg.PyPI.IndexTTL, "5m"); err != nil { return result, err }
+	if result.ProjectTTL, err = config.Duration(cfg.PyPI.ProjectTTL, "15m"); err != nil { return result, err }
+	if result.ArtifactTTL, err = config.Duration(cfg.PyPI.ArtifactTTL, "8760h"); err != nil { return result, err }
+	if result.UpstreamTimeout, err = config.Duration(cfg.PyPI.UpstreamTimeout, "30m"); err != nil { return result, err }
+	if result.SearchRefreshInterval, err = config.Duration(cfg.PyPI.SearchRefreshInterval, "6h"); err != nil { return result, err }
+	if cfg.PyPI.MetadataPerRefresh > 0 { result.MetadataPerRefresh = cfg.PyPI.MetadataPerRefresh }
+	if cfg.PyPI.Retries >= 0 { result.Retries = cfg.PyPI.Retries }
+	return result, nil
 }

@@ -1,20 +1,19 @@
 # gocahcer
 
-A single-image, single-port package and container cache gateway. It fronts the existing Go OCI registry and runs the package-cache daemons beside it in one container.
+A single-image, single-port package and container cache gateway. The OCI registry and the native Go PyPI mirror run in the gateway; APT and Pacman keep their existing cache backends.
 
-## What runs inside the image
+## Services
 
-| Client-facing path | Backend | Role |
+| Public path | Backend | Role |
 | --- | --- | --- |
-| `/v2/` | Custom Go OCI cache in `OCI/` | OCI Distribution API, pull-through cache and authenticated writes |
+| `/v2/` | In-tree Go OCI cache in `OCI/` | OCI Distribution API, pull-through cache and authenticated writes |
+| `/root/pypi/` | Native Go PyPI service in `gateway/internal/pypi/` | PEP 503/691 Simple API, artifact cache and project JSON |
+| `/devpi/+search` | Native Go search index | Local PyPI name and indexed-metadata search UI |
+| `/devpi/+search.json` | Native Go search index | Programmatic JSON search |
 | `/pacman/repos/{arch}/{repo}/` | [Pacoloco](https://github.com/anatol/pacoloco) | Lazy Arch Linux package mirror |
-| `/apt/` | Debian's `apt-cacher-ng` package | Debian/Ubuntu mirror-style cache |
-| `/root/pypi/` | [devpi-server](https://github.com/devpi/devpi) | PyPI mirror and package index |
-| `/devpi/` | [devpi-web](https://github.com/devpi/devpi/tree/main/web) | devpi browser UI, including `/+search` |
+| `/apt/` | Debian `apt-cacher-ng` | Debian/Ubuntu mirror-style cache |
 
-All daemons bind to loopback inside the container. Only the Go gateway is published, on port 8080. Metrics remain private as well.
-
-The container healthcheck concurrently verifies the gateway, apt-cacher-ng, devpi-server, devpi-web search route, the default PyPI mirror index, and Pacoloco metrics. A missing or unresponsive package backend therefore makes the container unhealthy instead of reporting a false-positive healthy state.
+Only the gateway is published on port 8080. Internal daemon ports and metrics remain private.
 
 ## Run with Docker Compose
 
@@ -24,7 +23,7 @@ Start the AIO image:
 docker compose up -d --build
 ```
 
-The only published port is `8080`. Compose creates persistent volumes for the OCI store, devpi data, apt-cacher-ng cache, Pacoloco cache, and OCI export output.
+Persistent volumes are created for the OCI store, PyPI cache and search index, apt-cacher-ng cache, Pacoloco cache, and OCI export output.
 
 To use the prebuilt image:
 
@@ -33,34 +32,83 @@ docker compose pull
 docker compose up -d --no-build
 ```
 
-For a reverse-proxy deployment, set the public URLs so devpi generates correct links behind `/devpi/`:
+For a reverse-proxy deployment, set the externally visible origin. The PyPI URLs emitted in Simple API pages are rooted at the configured public origin and always resolve back through the gateway:
 
 ```sh
 GOCACHE_PYPI_OUTSIDE_URL=https://packages.example.test \
-GOCACHE_DEVPI_OUTSIDE_URL=https://packages.example.test/devpi \
-docker compose up -d
+GOCACHE_PORT=8080 docker compose up -d
 ```
 
-If you publish directly on a non-default port, also update these URLs to match the externally visible address. Put TLS termination in front of the one HTTP gateway port; do not publish any internal daemon ports.
+`GOCACHE_DEVPI_OUTSIDE_URL` remains accepted during migration for deployments that already set it. It is no longer used to contact devpi; the search UI uses the local `/devpi/` route.
 
-## Client configuration
+Terminate TLS at the reverse proxy and forward requests to the gateway's single HTTP port. Do not publish the internal APT or Pacoloco ports.
 
-APT mirror-style source:
+## pip configuration
 
-```text
-deb http://packages.example.test/apt/deb.debian.org/debian stable main
-```
-
-pip index:
+The Simple API endpoint remains compatible with the existing pip configuration:
 
 ```sh
-python -m pip config set global.index-url https://packages.example.test/root/pypi/+simple/
+python -m pip config set global.index-url \
+  https://packages.example.test/root/pypi/+simple/
 ```
 
-devpi search UI:
+The server supports PEP 503 HTML and PEP 691 JSON responses, project-name normalization, `Requires-Python`, yanked releases, SHA256 hashes, PEP 658 core metadata links, wheel and source archive downloads, conditional requests, and byte ranges for cached artifacts. Distribution links are rewritten to opaque `/root/pypi/files/...` gateway URLs; clients do not receive direct `files.pythonhosted.org` download URLs.
+
+The mirror is a public pull-through cache. It does not implement private hosted indexes, user permissions, package uploads, devpi stages, or the devpi plugin ecosystem.
+
+## Package search and indexing
+
+Open:
 
 ```text
 https://packages.example.test/devpi/+search
+```
+
+The HTML interface works without JavaScript. Search by project name at any point after the upstream project list has been indexed. The JSON endpoint is:
+
+```text
+GET /devpi/+search.json?q=django&page=1&per_page=20
+```
+
+The indexer uses the upstream PyPI Simple project listing to discover names. It then fetches project JSON metadata in bounded batches and persists the local search index. Metadata indexing is incremental: each refresh processes at most `metadata_per_refresh` projects. A project name may therefore be searchable before its description has been indexed.
+
+The search response and UI report two distinct states: name-catalogue coverage and metadata coverage. Metadata searches apply only to projects whose metadata is marked indexed. A fresh installation shows an initialization message until the first project listing has completed. Existing persisted data is loaded immediately after restart while background refresh proceeds.
+
+The upstream PyPI Simple API does not provide a global description-search endpoint. Search therefore runs locally over discovered names and the metadata subset stored by this service; it does not claim that all PyPI descriptions have been indexed.
+
+## Cache and refresh configuration
+
+The `pypi` section in `gateway/docker/gocache.yaml` controls the native service:
+
+| Setting | Purpose | Default |
+| --- | --- | --- |
+| `prefix` | Public pip mount | `/root/pypi/` |
+| `search_prefix` | Legacy search mount | `/devpi/` |
+| `upstream_index_url` | PEP 691 Simple API origin | `https://pypi.org/simple/` |
+| `metadata_url` | PyPI project JSON origin | `https://pypi.org/pypi/` |
+| `artifact_origin` | Artifact host allow-list | `https://files.pythonhosted.org` |
+| `cache_dir` | Filesystem cache root | `/var/cache/gocache/pypi` |
+| `search_index_file` | Persistent search snapshot | `cache_dir/search-index.json` |
+| `max_cache_size` | Total cache size limit in bytes; omitted or 0 selects the 20 GiB default | `21474836480` |
+| `max_artifact_size` | Maximum single artifact size in bytes | `8589934592` |
+| `index_ttl` | Project-list and Simple metadata refresh | `5m` |
+| `project_ttl` | Project metadata refresh | `15m` |
+| `artifact_ttl` | Artifact retention | `8760h` |
+| `upstream_timeout` | Per-request upstream timeout, including artifact streaming | `30m` |
+| `search_refresh_interval` | Background index refresh | `6h` |
+| `metadata_per_refresh` | Maximum metadata projects processed per refresh | `500` |
+| `retries` | Retry attempts for transient upstream errors | `2` |
+
+Index and project metadata use short TTLs; downloaded artifacts use long retention. Cache writes stream to temporary files, verify any advertised SHA256 digest, and atomically rename completed files into place. Concurrent requests for the same cache key are coalesced. A background collector removes least-recently-used cache entries when the configured size ceiling is exceeded.
+
+Artifacts are served from disk with conditional response and range support. Index and metadata cache entries are revalidated with upstream ETag and Last-Modified validators where available. If upstream requests fail, an existing cached entry is served stale rather than making a previously downloaded package unavailable.
+
+## Existing clients
+
+APT sources continue to use the existing mirror-style route:
+
+```text
+deb https://packages.example.test/apt/deb.debian.org/debian stable main
 ```
 
 Pacman mirror:
@@ -69,30 +117,23 @@ Pacman mirror:
 Server = https://packages.example.test/pacman/repos/$arch/$repo/
 ```
 
-For OCI clients, use the gateway as a registry mirror for Docker Hub, or use upstream prefixes for other registries, as documented in [OCI/README.md](OCI/README.md). TLS is strongly recommended for any network-facing registry.
+For OCI clients, use the gateway as a registry mirror for Docker Hub, or use upstream prefixes for other registries as documented in [OCI/README.md](OCI/README.md).
 
-## Upstream code stays upstream
+## Migration from devpi
 
-The repository does not vendor Pacoloco or devpi. They are Git submodules pinned to upstream commits:
+The native service replaces `devpi-server` and `devpi-web` while retaining the client-facing routes `/root/pypi/+simple/` and `/devpi/+search`. The existing `GOCACHE_PYPI_OUTSIDE_URL` remains the public origin setting. The legacy `GOCACHE_DEVPI_OUTSIDE_URL` is still accepted for configuration compatibility, but no devpi backend is started.
+
+The image no longer installs Python, creates a Python virtual environment, initializes a devpi data directory, includes the devpi Git submodule, or supervises devpi processes. The old `devpi-data` volume is no longer mounted; back up anything in that volume before upgrading if it contains data you still need. The new PyPI cache and search index are stored under `/var/cache/gocache/pypi`.
+
+Features intentionally outside this replacement include private hosted indexes, user/group permissions, package uploads, stage inheritance and mirroring, and the wider devpi plugin ecosystem. The supported scope is a public PyPI pull-through mirror and local package search.
+
+## Upstream code and build
+
+The repository keeps Pacoloco as a Git submodule:
 
 - `deps/pacoloco` → [anatol/pacoloco](https://github.com/anatol/pacoloco)
-- `deps/devpi` → [devpi/devpi](https://github.com/devpi/devpi), which contains both `server/` and the `web/` search plugin.
 
-Dependabot checks the submodule references weekly and opens update PRs. To update manually:
-
-```sh
-git submodule update --remote --merge
-git add .gitmodules deps/devpi deps/pacoloco
-git commit -m "Update cache backend submodules"
-```
-
-apt-cacher-ng is installed from Debian's package repository rather than copied into this repository. Debian publishes the package from its [Salsa source repository](https://salsa.debian.org/blade/apt-cacher-ng); the AIO build installs the maintained distribution package.
-
-## OCI note
-
-The in-tree Go implementation under `OCI/` is the HTTP OCI registry/cache used by `/v2/`. The separately supplied `OCI_puller.py` is a command-line exporter: it downloads an image from a registry and writes a Docker-loadable `.tar.gz` archive for later `docker load`. It is not an OCI registry daemon and does not replace the `/v2/` service, so it is not started as a background service in the AIO container.
-
-## Build and publish
+APT uses Debian's maintained `apt-cacher-ng` package. The native PyPI mirror is part of the gateway binary and has no Python or external runtime dependency.
 
 Build locally:
 
@@ -102,6 +143,8 @@ cd gocahcer
 docker compose build
 ```
 
-The CI workflow checks the Go gateway, custom OCI implementation and linked Pacoloco source, then builds the final image. The CD workflow publishes multi-architecture images to `ghcr.io/2kfi/gocahcer` on pushes to `main`, AIO feature branches, and version tags. It also performs a weekly image rebuild. Submodule pointer updates are handled separately by Dependabot.
+The Go gateway builds with `CGO_ENABLED=0`. The separate Pacoloco build remains unchanged. CI tests the OCI implementation, gateway, and native PyPI packages, then builds the final image.
 
-Image tags include `latest` on `main`, the branch or version tag, and a commit-SHA tag.
+## OCI note
+
+The in-tree Go implementation under `OCI/` is the HTTP OCI registry/cache used by `/v2/`. The separately supplied `OCI_puller.py` is a command-line exporter; it downloads an image from a registry and writes a Docker-loadable `.tar.gz` archive for later `docker load`. It is not a registry daemon and is not started as a background service in the AIO container.
