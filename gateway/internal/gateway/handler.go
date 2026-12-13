@@ -1,4 +1,4 @@
-// Package gateway dispatches public requests to the unified proxy backends.
+// Package gateway dispatches public requests to the unified cache handlers.
 package gateway
 
 import (
@@ -6,31 +6,28 @@ import (
 	"strings"
 )
 
-// Routes contains the handlers and public prefixes enabled by the gateway.
 type Routes struct {
-	OCI        http.Handler
-	Pacman     http.Handler
-	APT        http.Handler
+	OCI         http.Handler
+	Pacman      http.Handler
+	APT         http.Handler
 	PyPI        http.Handler
-	DevPI       http.Handler
+	DevPI       http.Handler // Native search handler mounted at the legacy /devpi/ prefix.
 	APTPrefix   string
 	PyPIPrefix  string
 	DevPIPrefix string
 }
 
-// Handler is the top-level public request dispatcher.
-type Handler struct {
-	routes Routes
-}
+type Handler struct{ routes Routes }
 
-// New builds the public dispatcher.
-func New(routes Routes) *Handler {
-	return &Handler{routes: routes}
-}
+func New(routes Routes) *Handler { return &Handler{routes: routes} }
 
-// ServeHTTP routes requests by their public path.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.EscapedPath()
+	if path == "/healthz" {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	switch {
 	case path == "/v2" || strings.HasPrefix(path, "/v2/"):
 		if h.routes.OCI != nil {
@@ -42,16 +39,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.routes.Pacman.ServeHTTP(w, r)
 			return
 		}
-	case h.routes.APT != nil && h.routes.APTPrefix != "" &&
-		strings.HasPrefix(path, h.routes.APTPrefix):
+	case h.routes.APT != nil && h.routes.APTPrefix != "" && strings.HasPrefix(path, h.routes.APTPrefix):
 		h.routes.APT.ServeHTTP(w, r)
 		return
-	case h.routes.PyPI != nil && h.routes.PyPIPrefix != "" &&
-		strings.HasPrefix(path, h.routes.PyPIPrefix):
+	case h.routes.PyPI != nil && h.routes.PyPIPrefix != "" && strings.HasPrefix(path, h.routes.PyPIPrefix):
 		h.routes.PyPI.ServeHTTP(w, r)
 		return
-	case h.routes.DevPI != nil && h.routes.DevPIPrefix != "" &&
-		strings.HasPrefix(path, h.routes.DevPIPrefix):
+	case h.routes.DevPI != nil && h.routes.DevPIPrefix != "" && strings.HasPrefix(path, h.routes.DevPIPrefix):
 		h.routes.DevPI.ServeHTTP(w, r)
 		return
 	}

@@ -25,6 +25,14 @@ jobs:
             OCI/go.sum
             gateway/go.sum
 
+      - name: Verify Go formatting
+        run: |
+          unformatted="$(find gateway -type f -name '*.go' -print0 | xargs -0 gofmt -l)"
+          if [ -n "$unformatted" ]; then
+            printf 'Go files need gofmt:\n%s\n' "$unformatted"
+            exit 1
+          fi
+
       - name: Test OCI implementation
         working-directory: OCI
         run: go test ./...
@@ -37,7 +45,7 @@ jobs:
         working-directory: OCI
         run: go vet ./...
 
-      - name: Test gateway
+      - name: Test gateway and native PyPI cache
         working-directory: gateway
         run: go test ./...
 
@@ -48,6 +56,12 @@ jobs:
       - name: Vet gateway
         working-directory: gateway
         run: go vet ./...
+
+      - name: Build production gateway with CGO disabled
+        working-directory: gateway
+        env:
+          CGO_ENABLED: "0"
+        run: go build -trimpath -ldflags="-s -w" -o /tmp/gocache ./cmd/gocache
 
       - name: Compile linked Pacoloco source
         working-directory: deps/pacoloco

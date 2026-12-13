@@ -14,9 +14,9 @@ func TestDispatchesConfiguredBackends(t *testing.T) {
 		})
 	}
 	h := New(Routes{
-		OCI:        makeHandler("oci"),
-		Pacman:     makeHandler("pacman"),
-		APT:        makeHandler("apt"),
+		OCI:         makeHandler("oci"),
+		Pacman:      makeHandler("pacman"),
+		APT:         makeHandler("apt"),
 		PyPI:        makeHandler("pypi"),
 		DevPI:       makeHandler("devpi"),
 		APTPrefix:   "/apt/",

@@ -31,15 +31,20 @@ apt:
   strip_prefix: true
 
 pypi:
-  backend: http://127.0.0.1:3141
   prefix: /root/pypi/
+  search_prefix: /devpi/
   outside_url: http://localhost:8080
-
-# devpi-web registers /+search at the server root. The public /devpi/ prefix
-# is stripped for the backend, while X-outside-url restores it in generated
-# links. Compose can override the host with GOCACHE_DEVPI_OUTSIDE_URL.
-devpi:
-  backend: http://127.0.0.1:3141
-  prefix: /devpi/
-  strip_prefix: true
-  outside_url: http://localhost:8080/devpi
+  upstream_index_url: https://pypi.org/simple/
+  metadata_url: https://pypi.org/pypi/
+  artifact_origin: https://files.pythonhosted.org
+  cache_dir: /var/cache/gocache/pypi
+  search_index_file: /var/cache/gocache/pypi/search-index.json
+  max_cache_size: 21474836480
+  max_artifact_size: 8589934592
+  index_ttl: 5m
+  project_ttl: 15m
+  artifact_ttl: 8760h
+  upstream_timeout: 30m
+  search_refresh_interval: 6h
+  metadata_per_refresh: 500
+  retries: 2

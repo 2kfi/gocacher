@@ -25,20 +25,28 @@ pacman:
     multilib:
       architectures: [x86_64]
 
-# Optional APT integration through an existing apt-cacher-ng service.
-# The public /apt/ prefix is removed before forwarding, leaving the
-# mirror-style /<mirror-host>/<repository-path> URL expected by ACNG.
-#
+# Optional APT integration through apt-cacher-ng.
 # apt:
 #   backend: http://127.0.0.1:3142
 #   prefix: /apt/
 #   strip_prefix: true
 
-# Optional PyPI integration through an existing devpi-server mirror.
-# Keep devpi's native /root/pypi/ path so its relative file links continue
-# to resolve through this gateway.
-#
-# pypi:
-#   backend: http://127.0.0.1:3141
-#   prefix: /root/pypi/
-#   outside_url: https://packages.example.test
+# Native Go PyPI mirror and package search. The legacy /devpi/+search
+# route is served by the local search index; no devpi process is required.
+pypi:
+  prefix: /root/pypi/
+  search_prefix: /devpi/
+  upstream_index_url: https://pypi.org/simple/
+  metadata_url: https://pypi.org/pypi/
+  artifact_origin: https://files.pythonhosted.org
+  cache_dir: ./data/pypi-cache
+  search_index_file: ./data/pypi-cache/search-index.json
+  max_cache_size: 21474836480
+  max_artifact_size: 8589934592
+  index_ttl: 5m
+  project_ttl: 15m
+  artifact_ttl: 8760h
+  upstream_timeout: 30m
+  search_refresh_interval: 6h
+  metadata_per_refresh: 500
+  retries: 2

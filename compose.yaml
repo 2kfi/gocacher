@@ -11,15 +11,16 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       GOCACHE_PYPI_OUTSIDE_URL: "${GOCACHE_PYPI_OUTSIDE_URL:-http://localhost:${GOCACHE_PORT:-8080}}"
+      # Legacy variable retained for deployments migrating from devpi-web.
       GOCACHE_DEVPI_OUTSIDE_URL: "${GOCACHE_DEVPI_OUTSIDE_URL:-http://localhost:${GOCACHE_PORT:-8080}/devpi}"
     volumes:
       - oci-cache:/var/lib/regproxy
-      - devpi-data:/var/lib/devpi
+      - pypi-cache:/var/cache/gocache/pypi
       - apt-cache:/var/cache/apt-cacher-ng
       - pacman-cache:/var/cache/pacoloco
       - oci-exports:/exports
     healthcheck:
-      test: ["CMD", "python", "/usr/local/sbin/gocache-healthcheck"]
+      test: ["CMD-SHELL", "wget -q --spider --timeout=3 http://127.0.0.1:8080/healthz && wget -q --spider --timeout=3 http://127.0.0.1:8080/root/pypi/+simple/ && wget -q --spider --timeout=3 http://127.0.0.1:8080/devpi/+search && wget -q --spider --timeout=3 http://127.0.0.1:3142/acng-report.html && wget -q --spider --timeout=3 http://127.0.0.1:9129/metrics"]
       interval: 30s
       timeout: 5s
       start_period: 30s
@@ -27,7 +28,7 @@ services:
 
 volumes:
   oci-cache:
-  devpi-data:
+  pypi-cache:
   apt-cache:
   pacman-cache:
   oci-exports:
