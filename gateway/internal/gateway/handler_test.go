@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -66,3 +67,36 @@ func TestDisabledPackageBackendsReturnNotFound(t *testing.T) {
 		}
 	}
 }
+
+
+type aptReadyHandler struct {
+	err error
+}
+
+func (h aptReadyHandler) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h aptReadyHandler) Ready() error { return h.err }
+
+func TestAPTReadinessEndpoint(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		handler http.Handler
+		want    int
+	}{
+		{name: "ready", handler: aptReadyHandler{}, want: http.StatusNoContent},
+		{name: "not ready", handler: aptReadyHandler{err: errors.New("cache directory unavailable")}, want: http.StatusServiceUnavailable},
+		{name: "disabled", handler: nil, want: http.StatusServiceUnavailable},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			h := New(Routes{APT: test.handler})
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://cache/healthz/apt", nil))
+			if rec.Code != test.want {
+				t.Fatalf("status = %d, want %d", rec.Code, test.want)
+			}
+		})
+	}
+}
+

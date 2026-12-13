@@ -4,7 +4,9 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
+	"path/filepath"
 	"os"
 	"strings"
 	"time"
@@ -16,7 +18,7 @@ type Config struct {
 	Listen string       `yaml:"listen"`
 	OCI    OCI          `yaml:"oci"`
 	Pacman Pacman       `yaml:"pacman"`
-	APT    PackageProxy `yaml:"apt"`
+	APT    APT `yaml:"apt"`
 	PyPI   PyPI         `yaml:"pypi"`
 	// DevPI is retained only to read legacy /devpi/ public URL configuration.
 	// It no longer starts or proxies to a devpi process.
@@ -42,13 +44,69 @@ type Repository struct {
 	Architectures []string `yaml:"architectures"`
 }
 
-// PackageProxy remains for APT's existing apt-cacher-ng integration and for
-// reading the legacy devpi route's public prefix during configuration migration.
+// PackageProxy remains only for reading legacy devpi route settings during migration.
 type PackageProxy struct {
 	Backend     string `yaml:"backend"`
 	Prefix      string `yaml:"prefix"`
 	StripPrefix bool   `yaml:"strip_prefix"`
 	OutsideURL  string `yaml:"outside_url"`
+}
+
+// CacheDuration accepts standard Go duration strings in YAML (for example "5m").
+type CacheDuration time.Duration
+
+func (d *CacheDuration) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode {
+		return errors.New("duration must be a scalar string")
+	}
+	value, err := time.ParseDuration(node.Value)
+	if err != nil {
+		return fmt.Errorf("invalid duration %q: %w", node.Value, err)
+	}
+	*d = CacheDuration(value)
+	return nil
+}
+
+// MirrorList accepts a single upstream origin or an ordered failover list.
+type MirrorList []string
+
+func (m *MirrorList) UnmarshalYAML(node *yaml.Node) error {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		*m = MirrorList{node.Value}
+		return nil
+	case yaml.SequenceNode:
+		values := make(MirrorList, 0, len(node.Content))
+		for _, child := range node.Content {
+			if child.Kind != yaml.ScalarNode || strings.TrimSpace(child.Value) == "" {
+				return errors.New("APT mirror origins must be non-empty strings")
+			}
+			values = append(values, child.Value)
+		}
+		*m = values
+		return nil
+	default:
+		return errors.New("APT mirror must be a URL or a list of URLs")
+	}
+}
+
+// APT configures the native disk-backed APT pull-through cache.
+type APT struct {
+	Enabled              bool                  `yaml:"enabled"`
+	Prefix               string                `yaml:"prefix"`
+	CacheDir             string                `yaml:"cache_dir"`
+	MaxCacheSize         int64                 `yaml:"max_cache_size"`
+	MetadataTTL          CacheDuration         `yaml:"metadata_ttl"`
+	IndexTTL             CacheDuration         `yaml:"index_ttl"`
+	PackageTTL           CacheDuration         `yaml:"package_ttl"`
+	MetadataStaleIfError CacheDuration         `yaml:"metadata_stale_if_error"`
+	PackageStaleIfError  CacheDuration         `yaml:"package_stale_if_error"`
+	UpstreamTimeout      CacheDuration         `yaml:"upstream_timeout"`
+	DialTimeout          CacheDuration         `yaml:"dial_timeout"`
+	MaxRetries           int                   `yaml:"max_retries"`
+	GCInterval           CacheDuration         `yaml:"gc_interval"`
+	Mirrors              map[string]MirrorList `yaml:"mirrors"`
+	Backend              string                `yaml:"backend"` // removed legacy apt-cacher-ng setting
 }
 
 // PyPI configures the in-process PyPI Simple API mirror and local search index.
@@ -77,7 +135,18 @@ type PyPI struct {
 func Default() Config {
 	return Config{
 		Listen: ":8080",
-		APT:    PackageProxy{Prefix: "/apt/", StripPrefix: true},
+		APT: APT{
+			Prefix: "/apt/", CacheDir: "/var/cache/gocache/apt",
+			MaxCacheSize: 50 * 1024 * 1024 * 1024,
+			MetadataTTL: CacheDuration(5 * time.Minute),
+			IndexTTL: CacheDuration(30 * time.Minute),
+			PackageTTL: CacheDuration(365 * 24 * time.Hour),
+			MetadataStaleIfError: CacheDuration(30 * time.Minute),
+			PackageStaleIfError: CacheDuration(30 * 24 * time.Hour),
+			UpstreamTimeout: CacheDuration(30 * time.Minute),
+			DialTimeout: CacheDuration(10 * time.Second),
+			MaxRetries: 2, GCInterval: CacheDuration(15 * time.Minute),
+		},
 		PyPI: PyPI{
 			Prefix: "/root/pypi/", SearchPrefix: "/devpi/",
 			UpstreamIndexURL: "https://pypi.org/simple/",
@@ -164,7 +233,7 @@ func (c *Config) Validate() error {
 			}
 		}
 	}
-	if err := validatePackageProxy("apt", c.APT); err != nil {
+	if err := validateAPT(c.APT); err != nil {
 		return err
 	}
 	if err := validateNativePyPI(c.PyPI); err != nil {
@@ -173,8 +242,12 @@ func (c *Config) Validate() error {
 	if err := validateLegacySearch(c.DevPI); err != nil {
 		return err
 	}
-	if prefixesOverlap(c.APT.Prefix, c.PyPI.Prefix) && c.APT.Backend != "" {
-		return errors.New("apt.prefix and pypi.prefix must not overlap")
+	if c.APT.Enabled {
+		for _, prefix := range []string{c.PyPI.Prefix, c.PyPI.SearchPrefix} {
+			if prefixesOverlap(c.APT.Prefix, prefix) {
+				return errors.New("apt.prefix must not overlap pypi public or search prefixes")
+			}
+		}
 	}
 	if prefixesOverlap(c.PyPI.Prefix, c.PyPI.SearchPrefix) {
 		return errors.New("pypi.prefix and pypi.search_prefix must not overlap")
@@ -183,6 +256,95 @@ func (c *Config) Validate() error {
 		return errors.New("pypi.prefix and legacy devpi prefix must not overlap")
 	}
 	return nil
+}
+
+func validateAPT(a APT) error {
+	if a.Backend != "" {
+		return errors.New("apt.backend has been removed; configure apt.enabled, apt.cache_dir and apt.mirrors")
+	}
+	if !a.Enabled {
+		return nil
+	}
+	if err := validatePublicPrefix(a.Prefix); err != nil {
+		return fmt.Errorf("apt.prefix: %w", err)
+	}
+	if prefixesOverlap(a.Prefix, "/v2/") || prefixesOverlap(a.Prefix, "/pacman/repos/") ||
+		prefixesOverlap(a.Prefix, "/healthz/") {
+		return errors.New("apt.prefix overlaps a reserved gateway route")
+	}
+	if a.CacheDir == "" || !filepath.IsAbs(a.CacheDir) {
+		return errors.New("apt.cache_dir must be an absolute path")
+	}
+	if a.MaxCacheSize <= 0 {
+		return errors.New("apt.max_cache_size must be greater than zero")
+	}
+	if a.MetadataTTL <= 0 || a.IndexTTL <= 0 || a.PackageTTL <= 0 {
+		return errors.New("apt.metadata_ttl, apt.index_ttl and apt.package_ttl must be positive")
+	}
+	if a.MetadataStaleIfError < 0 || a.PackageStaleIfError < 0 {
+		return errors.New("APT stale-if-error durations cannot be negative")
+	}
+	if a.UpstreamTimeout <= 0 || a.DialTimeout <= 0 || a.GCInterval <= 0 {
+		return errors.New("APT upstream_timeout, dial_timeout and gc_interval must be positive")
+	}
+	if a.MaxRetries < 0 || a.MaxRetries > 5 {
+		return errors.New("apt.max_retries must be between 0 and 5")
+	}
+	if len(a.Mirrors) == 0 {
+		return errors.New("apt.mirrors must contain at least one configured mirror")
+	}
+	for host, origins := range a.Mirrors {
+		if !validAPTHostname(host) {
+			return fmt.Errorf("apt.mirrors key %q must be a public DNS hostname", host)
+		}
+		if len(origins) == 0 {
+			return fmt.Errorf("apt.mirrors[%q] must contain at least one origin", host)
+		}
+		for _, raw := range origins {
+			u, err := url.Parse(raw)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+				u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+				(u.Path != "" && u.Path != "/") {
+				return fmt.Errorf("apt.mirrors[%q] contains an invalid HTTP(S) origin %q", host, raw)
+			}
+			if !safeAPTUpstreamHost(u.Hostname()) {
+				return fmt.Errorf("apt.mirrors[%q] contains a prohibited local or private upstream %q", host, u.Hostname())
+			}
+		}
+	}
+	return nil
+}
+
+func validAPTHostname(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "" || len(host) > 253 || net.ParseIP(host) != nil ||
+		strings.ContainsAny(host, ":%@/\\\x00") {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func safeAPTUpstreamHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsGlobalUnicast() && !ip.IsPrivate() && !ip.IsLoopback() &&
+			!ip.IsLinkLocalUnicast() && !ip.IsMulticast() && !ip.IsUnspecified()
+	}
+	return strings.Contains(host, ".")
 }
 
 func validatePackageProxy(name string, p PackageProxy) error {
