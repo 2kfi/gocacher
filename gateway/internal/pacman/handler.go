@@ -156,6 +156,9 @@ func New(cfg config.Pacman) (*Handler, error) {
 			if len(via) >= 10 {
 				return errors.New("too many upstream redirects")
 			}
+			if req.URL.User != nil {
+				return errors.New("upstream redirects containing URL credentials are rejected")
+			}
 			if _, ok := h.allowedOrigins[origin(req.URL)]; !ok {
 				return fmt.Errorf("upstream redirect to unconfigured origin %q rejected", origin(req.URL))
 			}

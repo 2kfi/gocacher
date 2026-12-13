@@ -299,6 +299,30 @@ func TestUnconfiguredRedirectIsRejected(t *testing.T) {
 	}
 }
 
+func TestRedirectContainingURLCredentialsIsRejected(t *testing.T) {
+	var server *httptest.Server
+	var requests atomic.Int64
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if requests.Add(1) == 1 {
+			target := strings.Replace(server.URL, "://", "://user:secret@", 1) + r.URL.Path
+			http.Redirect(w, r, target, http.StatusFound)
+			return
+		}
+		_, _ = io.WriteString(w, "redirect-was-followed")
+	}))
+	defer server.Close()
+
+	cfg := testConfig(t.TempDir(), server.URL)
+	h := newTestHandler(t, cfg)
+	rec := perform(h, http.MethodGet, "/pacman/repos/x86_64/core/core.db", nil)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("credential redirect status=%d body=%q", rec.Code, rec.Body.String())
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("credential redirect was followed: requests=%d", got)
+	}
+}
+
 func TestInterruptedDownloadIsNeverCached(t *testing.T) {
 	var requests atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
