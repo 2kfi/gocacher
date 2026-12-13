@@ -98,4 +98,3 @@ func TestAPTReadinessEndpoint(t *testing.T) {
 		})
 	}
 }
-
