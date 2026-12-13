@@ -43,9 +43,8 @@ func New(backend, prefix string, stripPrefix bool, outsideURL string) (*Handler,
 	if outsideURL != "" {
 		u, err := url.Parse(outsideURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
-			u.Host == "" || u.User != nil || u.RawQuery != "" ||
-			u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-			return nil, fmt.Errorf("outside_url must be an absolute HTTP(S) origin: %q", outsideURL)
+			u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+			return nil, fmt.Errorf("outside_url must be an absolute HTTP(S) URL without credentials, query, or fragment: %q", outsideURL)
 		}
 	}
 

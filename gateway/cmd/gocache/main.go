@@ -83,7 +83,7 @@ func run() error {
 	pacmanHandler, err := pacman.New(cfg.Pacman)
 	if err != nil { return err }
 
-	var aptHandler, pypiHandler http.Handler
+	var aptHandler, pypiHandler, devpiHandler http.Handler
 	if cfg.APT.Backend != "" {
 		aptHandler, err = packageproxy.New(cfg.APT.Backend, cfg.APT.Prefix, cfg.APT.StripPrefix, "")
 		if err != nil { return fmt.Errorf("configure apt backend: %w", err) }
@@ -92,11 +92,16 @@ func run() error {
 		pypiHandler, err = packageproxy.New(cfg.PyPI.Backend, cfg.PyPI.Prefix, cfg.PyPI.StripPrefix, cfg.PyPI.OutsideURL)
 		if err != nil { return fmt.Errorf("configure pypi backend: %w", err) }
 	}
+	if cfg.DevPI.Backend != "" {
+		devpiHandler, err = packageproxy.New(cfg.DevPI.Backend, cfg.DevPI.Prefix, cfg.DevPI.StripPrefix, cfg.DevPI.OutsideURL)
+		if err != nil { return fmt.Errorf("configure devpi web backend: %w", err) }
+	}
 
 	handler := gateway.New(gateway.Routes{
 		OCI: registry.Handler(), Pacman: pacmanHandler,
-		APT: aptHandler, PyPI: pypiHandler,
+		APT: aptHandler, PyPI: pypiHandler, DevPI: devpiHandler,
 		APTPrefix: cfg.APT.Prefix, PyPIPrefix: cfg.PyPI.Prefix,
+		DevPIPrefix: cfg.DevPI.Prefix,
 	})
 
 	srv := &http.Server{

@@ -1,0 +1,33 @@
+services:
+  gocahcer:
+    image: ghcr.io/2kfi/gocahcer:latest
+    build:
+      context: .
+    container_name: gocahcer
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${GOCACHE_PORT:-8080}:8080"
+    environment:
+      TZ: ${TZ:-UTC}
+      GOCACHE_PYPI_OUTSIDE_URL: "${GOCACHE_PYPI_OUTSIDE_URL:-http://localhost:${GOCACHE_PORT:-8080}}"
+      GOCACHE_DEVPI_OUTSIDE_URL: "${GOCACHE_DEVPI_OUTSIDE_URL:-http://localhost:${GOCACHE_PORT:-8080}/devpi}"
+    volumes:
+      - oci-cache:/var/lib/regproxy
+      - devpi-data:/var/lib/devpi
+      - apt-cache:/var/cache/apt-cacher-ng
+      - pacman-cache:/var/cache/pacoloco
+      - oci-exports:/exports
+    healthcheck:
+      test: ["CMD", "python", "/usr/local/sbin/gocache-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+volumes:
+  oci-cache:
+  devpi-data:
+  apt-cache:
+  pacman-cache:
+  oci-exports:

@@ -18,6 +18,7 @@ type Config struct {
 	Pacman Pacman       `yaml:"pacman"`
 	APT    PackageProxy `yaml:"apt"`
 	PyPI   PackageProxy `yaml:"pypi"`
+	DevPI  PackageProxy `yaml:"devpi"`
 }
 
 // OCI points at the existing regproxy configuration.
@@ -55,8 +56,8 @@ type PackageProxy struct {
 	OutsideURL  string `yaml:"outside_url"`
 }
 
-// Default returns configuration defaults. APT and PyPI remain disabled until
-// their backend URLs are explicitly configured.
+// Default returns configuration defaults. Optional package routes remain disabled
+// until their backend URLs are explicitly configured.
 func Default() Config {
 	return Config{
 		Listen: ":8080",
@@ -66,6 +67,10 @@ func Default() Config {
 		},
 		PyPI: PackageProxy{
 			Prefix: "/root/pypi/",
+		},
+		DevPI: PackageProxy{
+			Prefix:      "/devpi/",
+			StripPrefix: true,
 		},
 	}
 }
@@ -79,6 +84,12 @@ func LoadFile(path string) (Config, error) {
 	}
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		return cfg, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if value := os.Getenv("GOCACHE_PYPI_OUTSIDE_URL"); value != "" {
+		cfg.PyPI.OutsideURL = value
+	}
+	if value := os.Getenv("GOCACHE_DEVPI_OUTSIDE_URL"); value != "" {
+		cfg.DevPI.OutsideURL = value
 	}
 	if err := cfg.Validate(); err != nil {
 		return cfg, err
@@ -135,20 +146,35 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	if err := validatePackageProxy("apt", c.APT); err != nil {
+	if err := validatePackageProxy("apt", c.APT, false); err != nil {
 		return err
 	}
-	if err := validatePackageProxy("pypi", c.PyPI); err != nil {
+	if err := validatePackageProxy("pypi", c.PyPI, false); err != nil {
 		return err
 	}
-	if c.APT.Backend != "" && c.PyPI.Backend != "" &&
-		prefixesOverlap(c.APT.Prefix, c.PyPI.Prefix) {
-		return errors.New("apt.prefix and pypi.prefix must not overlap")
+	if err := validatePackageProxy("devpi", c.DevPI, true); err != nil {
+		return err
+	}
+	packageRoutes := []struct {
+		name string
+		proxy PackageProxy
+	}{
+		{name: "apt", proxy: c.APT},
+		{name: "pypi", proxy: c.PyPI},
+		{name: "devpi", proxy: c.DevPI},
+	}
+	for i := range packageRoutes {
+		for j := i + 1; j < len(packageRoutes); j++ {
+			if packageRoutes[i].proxy.Backend != "" && packageRoutes[j].proxy.Backend != "" &&
+				prefixesOverlap(packageRoutes[i].proxy.Prefix, packageRoutes[j].proxy.Prefix) {
+				return fmt.Errorf("%s.prefix and %s.prefix must not overlap", packageRoutes[i].name, packageRoutes[j].name)
+			}
+		}
 	}
 	return nil
 }
 
-func validatePackageProxy(name string, p PackageProxy) error {
+func validatePackageProxy(name string, p PackageProxy, allowOutsideURLPath bool) error {
 	if p.Backend == "" {
 		if p.OutsideURL != "" {
 			return fmt.Errorf("%s.outside_url requires %s.backend", name, name)
@@ -167,11 +193,20 @@ func validatePackageProxy(name string, p PackageProxy) error {
 	if prefixesOverlap(p.Prefix, "/v2/") || prefixesOverlap(p.Prefix, "/pacman/repos/") {
 		return fmt.Errorf("%s.prefix overlaps a reserved gateway route", name)
 	}
+	if allowOutsideURLPath && p.OutsideURL == "" {
+		return fmt.Errorf("%s.outside_url is required so devpi-web can generate links below its public prefix", name)
+	}
 	if p.OutsideURL != "" {
 		outside, err := url.Parse(p.OutsideURL)
 		if err != nil || (outside.Scheme != "http" && outside.Scheme != "https") ||
-			outside.Host == "" || outside.User != nil || outside.RawQuery != "" ||
-			outside.Fragment != "" || (outside.Path != "" && outside.Path != "/") {
+			outside.Host == "" || outside.User != nil || outside.RawQuery != "" || outside.Fragment != "" {
+			return fmt.Errorf("%s.outside_url must be an absolute HTTP(S) URL without credentials, query, or fragment: %q", name, p.OutsideURL)
+		}
+		if allowOutsideURLPath {
+			if outside.Path != strings.TrimSuffix(p.Prefix, "/") {
+				return fmt.Errorf("%s.outside_url path must match the public prefix without its trailing slash (%q)", name, strings.TrimSuffix(p.Prefix, "/"))
+			}
+		} else if outside.Path != "" && outside.Path != "/" {
 			return fmt.Errorf("%s.outside_url must be an absolute HTTP(S) origin: %q", name, p.OutsideURL)
 		}
 	}

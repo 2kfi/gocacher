@@ -67,6 +67,26 @@ func TestPyPIProxyPreservesDevpiPathAndSetsOutsideURL(t *testing.T) {
 	}
 }
 
+func TestDevPIWebProxyStripsPrefixAndSetsOutsideURLPath(t *testing.T) {
+	var gotPath, gotOutsideURL string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotOutsideURL = r.Header.Get("X-outside-url")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer backend.Close()
+
+	handler, err := New(backend.URL, "/devpi/", true, "https://packages.example.test/devpi")
+	if err != nil { t.Fatal(err) }
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://cache/devpi/+search?q=fast", nil)
+	req.Header.Set("X-outside-url", "https://attacker.invalid")
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent { t.Fatalf("status = %d", rec.Code) }
+	if gotPath != "/+search" { t.Fatalf("backend path = %q, want /+search", gotPath) }
+	if gotOutsideURL != "https://packages.example.test/devpi" { t.Fatalf("X-outside-url = %q", gotOutsideURL) }
+}
+
 func TestRejectsEncodedTraversalAndSeparators(t *testing.T) {
 	var called atomic.Bool
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

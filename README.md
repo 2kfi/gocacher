@@ -1,99 +1,107 @@
-# gocache
+# gocahcer
 
-`gocache` is a unified Go gateway for pull-through package and container caches. The public GitHub repository is [`2kfi/gocahcer`](https://github.com/2kfi/gocahcer), using that exact name as requested.
+A single-image, single-port package and container cache gateway. It fronts the existing Go OCI registry and runs the package-cache daemons beside it in one container.
 
-## Current implementation
+## What runs inside the image
 
-The gateway lives in [`gateway/`](gateway/) and preserves the existing OCI implementation in [`OCI/`](OCI/). It currently supports:
+| Client-facing path | Backend | Role |
+| --- | --- | --- |
+| `/v2/` | Custom Go OCI cache in `OCI/` | OCI Distribution API, pull-through cache and authenticated writes |
+| `/pacman/repos/{arch}/{repo}/` | [Pacoloco](https://github.com/anatol/pacoloco) | Lazy Arch Linux package mirror |
+| `/apt/` | Debian's `apt-cacher-ng` package | Debian/Ubuntu mirror-style cache |
+| `/root/pypi/` | [devpi-server](https://github.com/devpi/devpi) | PyPI mirror and package index |
+| `/devpi/` | [devpi-web](https://github.com/devpi/devpi/tree/main/web) | devpi browser UI, including `/+search` |
 
-- OCI Distribution API routing under `/v2` and `/v2/`.
-- Pacoloco-backed repository routing under `/pacman/repos/{arch}/{repo}/...`.
-- Optional apt-cacher-ng routing under `/apt/`.
-- Optional devpi/PyPI routing under the configured devpi index path (by default `/root/pypi/`).
-- Explicit architecture and repository validation, plus path validation on all package-cache proxy routes.
+All daemons bind to loopback inside the container. Only the Go gateway is published, on port 8080. Metrics remain private as well.
 
-Pacoloco, apt-cacher-ng, and devpi remain independently maintained caching backends. The gateway translates and routes requests; it does not implement a second package cache.
+The container healthcheck concurrently verifies the gateway, apt-cacher-ng, devpi-server, devpi-web search route, the default PyPI mirror index, and Pacoloco metrics. A missing or unresponsive package backend therefore makes the container unhealthy instead of reporting a false-positive healthy state.
 
-See the gateway configuration in [`gateway/gocache.yaml`](gateway/gocache.yaml) and the existing OCI documentation in [`OCI/docs/`](OCI/docs/).
+## Run with Docker Compose
 
-## APT integration
+Start the AIO image:
 
-Run an apt-cacher-ng service on the same network as the gateway and configure:
-
-```yaml
-apt:
-  backend: http://apt-cacher-ng:3142
-  prefix: /apt/
-  strip_prefix: true
+```sh
+docker compose up -d --build
 ```
 
-The gateway removes the public `/apt/` prefix before forwarding. The remaining path uses apt-cacher-ng's documented mirror-style URL layout, where the requested mirror hostname follows the cache server address.
+The only published port is `8080`. Compose creates persistent volumes for the OCI store, devpi data, apt-cacher-ng cache, Pacoloco cache, and OCI export output.
 
-For example, a Debian client can use a source entry like:
+To use the prebuilt image:
+
+```sh
+docker compose pull
+docker compose up -d --no-build
+```
+
+For a reverse-proxy deployment, set the public URLs so devpi generates correct links behind `/devpi/`:
+
+```sh
+GOCACHE_PYPI_OUTSIDE_URL=https://packages.example.test \
+GOCACHE_DEVPI_OUTSIDE_URL=https://packages.example.test/devpi \
+docker compose up -d
+```
+
+If you publish directly on a non-default port, also update these URLs to match the externally visible address. Put TLS termination in front of the one HTTP gateway port; do not publish any internal daemon ports.
+
+## Client configuration
+
+APT mirror-style source:
 
 ```text
-deb http://packages.example.test:8080/apt/deb.debian.org/debian bookworm main
+deb http://packages.example.test/apt/deb.debian.org/debian stable main
 ```
 
-The mirror hostname and repository path after `/apt/` are forwarded unchanged (after safe per-segment URL decoding). Keep the APT sources in this URL-prefix mode; do not combine it with a separate APT HTTP proxy setting.
+pip index:
 
-## PyPI integration
-
-Run a devpi-server instance with its default `root/pypi` mirror initialized, then configure:
-
-```yaml
-pypi:
-  backend: http://devpi:3141
-  prefix: /root/pypi/
-  outside_url: https://packages.example.test
-```
-
-The devpi path is preserved, including its `+simple` and `+f` endpoints. The optional `outside_url` is sent as `X-outside-url` so devpi can generate links using the public gateway origin rather than its private backend address.
-
-Configure pip to use the gateway:
-
-```bash
+```sh
 python -m pip config set global.index-url https://packages.example.test/root/pypi/+simple/
 ```
 
-Use a valid HTTPS endpoint for real deployments. The example domain above is a placeholder.
+devpi search UI:
 
-## Backend configuration
-
-APT and PyPI are opt-in: if their `backend` values are omitted, those routes remain disabled and return 404. The existing OCI and Pacman routes do not require these services.
-
-The public prefixes are configurable, must be absolute paths ending in `/`, and may not overlap each other or the reserved OCI/Pacman routes. Backend URLs must be absolute HTTP(S) URLs without embedded credentials.
-
-## Planned work
-
-The following work is still planned and is not implemented yet:
-
-- TLS multiplexing on a shared public port.
-- OCI historical tag aliases and recursive retention.
-
-## Container image
-
-Build the current gateway image locally:
-
-```bash
-docker build -t gocache:local .
+```text
+https://packages.example.test/devpi/+search
 ```
 
-Run it with the OCI cache stored in a volume:
+Pacman mirror:
 
-```bash
-docker run --rm -p 8080:8080 \
-  -v gocache-oci:/var/lib/regproxy \
-  gocache:local
+```ini
+Server = https://packages.example.test/pacman/repos/$arch/$repo/
 ```
 
-The gateway listens on port `8080`. The container config expects Pacoloco at `http://pacoloco:9129` when Pacman routes are used. Configure the optional APT and PyPI backend URLs to match the names reachable on your container network.
+For OCI clients, use the gateway as a registry mirror for Docker Hub, or use upstream prefixes for other registries, as documented in [OCI/README.md](OCI/README.md). TLS is strongly recommended for any network-facing registry.
 
-## CI and CD
+## Upstream code stays upstream
 
-GitHub Actions workflows are included:
+The repository does not vendor Pacoloco or devpi. They are Git submodules pinned to upstream commits:
 
-- [`CI`](.github/workflows/ci.yml) tests and vets both Go modules and builds the container image without pushing it.
-- [`CD`](.github/workflows/cd.yml) tests the project and publishes the image to GitHub Container Registry as `ghcr.io/2kfi/gocahcer`.
+- `deps/pacoloco` → [anatol/pacoloco](https://github.com/anatol/pacoloco)
+- `deps/devpi` → [devpi/devpi](https://github.com/devpi/devpi), which contains both `server/` and the `web/` search plugin.
 
-The CD workflow publishes `latest` from `main`, branch tags, semantic version tags, and commit SHA tags.
+Dependabot checks the submodule references weekly and opens update PRs. To update manually:
+
+```sh
+git submodule update --remote --merge
+git add .gitmodules deps/devpi deps/pacoloco
+git commit -m "Update cache backend submodules"
+```
+
+apt-cacher-ng is installed from Debian's package repository rather than copied into this repository. Debian publishes the package from its [Salsa source repository](https://salsa.debian.org/blade/apt-cacher-ng); the AIO build installs the maintained distribution package.
+
+## OCI note
+
+The in-tree Go implementation under `OCI/` is the HTTP OCI registry/cache used by `/v2/`. The separately supplied `OCI_puller.py` is a command-line exporter: it downloads an image from a registry and writes a Docker-loadable `.tar.gz` archive for later `docker load`. It is not an OCI registry daemon and does not replace the `/v2/` service, so it is not started as a background service in the AIO container.
+
+## Build and publish
+
+Build locally:
+
+```sh
+git clone --recurse-submodules https://github.com/2kfi/gocahcer.git
+cd gocahcer
+docker compose build
+```
+
+The CI workflow checks the Go gateway, custom OCI implementation and linked Pacoloco source, then builds the final image. The CD workflow publishes multi-architecture images to `ghcr.io/2kfi/gocahcer` on pushes to `main`, AIO feature branches, and version tags. It also performs a weekly image rebuild. Submodule pointer updates are handled separately by Dependabot.
+
+Image tags include `latest` on `main`, the branch or version tag, and a commit-SHA tag.

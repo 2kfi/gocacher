@@ -11,9 +11,11 @@ type Routes struct {
 	OCI        http.Handler
 	Pacman     http.Handler
 	APT        http.Handler
-	PyPI       http.Handler
-	APTPrefix  string
-	PyPIPrefix string
+	PyPI        http.Handler
+	DevPI       http.Handler
+	APTPrefix   string
+	PyPIPrefix  string
+	DevPIPrefix string
 }
 
 // Handler is the top-level public request dispatcher.
@@ -47,6 +49,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case h.routes.PyPI != nil && h.routes.PyPIPrefix != "" &&
 		strings.HasPrefix(path, h.routes.PyPIPrefix):
 		h.routes.PyPI.ServeHTTP(w, r)
+		return
+	case h.routes.DevPI != nil && h.routes.DevPIPrefix != "" &&
+		strings.HasPrefix(path, h.routes.DevPIPrefix):
+		h.routes.DevPI.ServeHTTP(w, r)
 		return
 	}
 	http.NotFound(w, r)

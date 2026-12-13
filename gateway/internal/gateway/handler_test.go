@@ -17,9 +17,11 @@ func TestDispatchesConfiguredBackends(t *testing.T) {
 		OCI:        makeHandler("oci"),
 		Pacman:     makeHandler("pacman"),
 		APT:        makeHandler("apt"),
-		PyPI:       makeHandler("pypi"),
-		APTPrefix:  "/apt/",
-		PyPIPrefix: "/root/pypi/",
+		PyPI:        makeHandler("pypi"),
+		DevPI:       makeHandler("devpi"),
+		APTPrefix:   "/apt/",
+		PyPIPrefix:  "/root/pypi/",
+		DevPIPrefix: "/devpi/",
 	})
 
 	tests := []struct {
@@ -30,6 +32,8 @@ func TestDispatchesConfiguredBackends(t *testing.T) {
 		{"/pacman/repos/x86_64/core/core.db", "pacman"},
 		{"/apt/deb.debian.org/debian/dists/stable/InRelease", "apt"},
 		{"/root/pypi/+simple/example/", "pypi"},
+		{"/devpi/+search", "devpi"},
+		{"/devpi/+static-1.0/app.js", "devpi"},
 	}
 	for _, test := range tests {
 		rec := httptest.NewRecorder()
@@ -52,6 +56,7 @@ func TestDisabledPackageBackendsReturnNotFound(t *testing.T) {
 	for _, path := range []string{
 		"/apt/deb.debian.org/debian/dists/stable/InRelease",
 		"/root/pypi/+simple/example/",
+		"/devpi/+search",
 	} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, "http://cache"+path, nil)
