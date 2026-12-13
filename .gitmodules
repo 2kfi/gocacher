@@ -1,4 +1,0 @@
-[submodule "deps/pacoloco"]
-	path = deps/pacoloco
-	url = https://github.com/anatol/pacoloco.git
-	branch = master

@@ -1,6 +1,6 @@
 # gocahcer
 
-A single-image, single-port package and container cache gateway. The OCI registry and the native Go PyPI mirror run in the gateway; APT and Pacman keep their existing cache backends.
+A single-image, single-port package and container cache gateway. The OCI registry, native Go PyPI mirror, and native Go Pacman pull-through cache run in the gateway; APT continues to use Debian's apt-cacher-ng package.
 
 ## Services
 
@@ -10,7 +10,7 @@ A single-image, single-port package and container cache gateway. The OCI registr
 | `/root/pypi/` | Native Go PyPI service in `gateway/internal/pypi/` | PEP 503/691 Simple API, artifact cache and project JSON |
 | `/devpi/+search` | Native Go search index | Local PyPI name and indexed-metadata search UI |
 | `/devpi/+search.json` | Native Go search index | Programmatic JSON search |
-| `/pacman/repos/{arch}/{repo}/` | [Pacoloco](https://github.com/anatol/pacoloco) | Lazy Arch Linux package mirror |
+| `/pacman/repos/{arch}/{repo}/` | Native Go cache in `gateway/internal/pacman/` | Lazy Arch Linux repository mirror with disk-backed package and metadata caching |
 | `/apt/` | Debian `apt-cacher-ng` | Debian/Ubuntu mirror-style cache |
 
 Only the gateway is published on port 8080. Internal daemon ports and metrics remain private.
@@ -23,7 +23,7 @@ Start the AIO image:
 docker compose up -d --build
 ```
 
-Persistent volumes are created for the OCI store, PyPI cache and search index, apt-cacher-ng cache, Pacoloco cache, and OCI export output.
+Persistent volumes are created for the OCI store, PyPI cache and search index, apt-cacher-ng cache, native Pacman cache, and OCI export output.
 
 To use the prebuilt image:
 
@@ -41,7 +41,7 @@ GOCACHE_PORT=8080 docker compose up -d
 
 `GOCACHE_DEVPI_OUTSIDE_URL` remains accepted during migration for deployments that already set it. It is no longer used to contact devpi; the search UI uses the local `/devpi/` route.
 
-Terminate TLS at the reverse proxy and forward requests to the gateway's single HTTP port. Do not publish the internal APT or Pacoloco ports.
+Terminate TLS at the reverse proxy and forward requests to the gateway's single HTTP port. Do not publish the internal APT-cacher-ng port.
 
 ## pip configuration
 
@@ -103,6 +103,39 @@ Index and project metadata use short TTLs; downloaded artifacts use long retenti
 
 Artifacts are served from disk with conditional response and range support. Index and metadata cache entries are revalidated with upstream ETag and Last-Modified validators where available. If upstream requests fail, an existing cached entry is served stale rather than making a previously downloaded package unavailable.
 
+## Pacman cache configuration
+
+The native Go handler preserves the public mirror layout:
+
+```ini
+Server = https://packages.example.test/pacman/repos/$arch/$repo/
+```
+
+The configured repository matrix is:
+
+| Architecture | Repositories |
+| --- | --- |
+| `x86_64` | `core`, `extra`, `multilib` |
+| `aarch64` | `core`, `extra` |
+
+Mirror roots and repository-relative paths are configured in `gateway/docker/gocache.yaml`, not embedded in the Go handler. The default mirror order is `geo.mirror.pkgbuild.com` then `mirrors.kernel.org/archlinux` for x86_64, and `mirror.archlinuxarm.org` for aarch64. Configure additional mirrors by adding them to the architecture's ordered `mirrors` list.
+
+| Setting | Purpose | Default |
+| --- | --- | --- |
+| `cache_dir` | Persistent object and metadata directory | `/var/cache/gocache/pacman` |
+| `max_cache_size` | Maximum size of a single cached artifact and total cache ceiling | `107374182400` bytes |
+| `metadata_ttl` | Repository database, file-list, `lastupdate`, and metadata-signature TTL | `5m` |
+| `package_ttl` | Versioned package archive and detached package-signature TTL | `720h` |
+| `gc_interval` | Expiry and size-limit collection interval | `30m` |
+| `request_timeout` | Per-upstream request timeout | `1h` |
+| `dial_timeout` | Upstream connection timeout | `10s` |
+| `response_header_timeout` | Upstream response-header timeout | `30s` |
+| `retries` | Retries per configured mirror | `2` |
+
+Downloads stream to temporary files, are SHA-256 checked, and become visible only after an atomic commit. Same-object concurrent requests share one upstream fetch. ETag and Last-Modified revalidation is scoped to the mirror that supplied the cached bytes. Cached objects support conditional requests, HEAD, and byte ranges. Expired package archives can be served stale when mirrors are temporarily unavailable; repository metadata is revalidated using the shorter metadata TTL.
+
+Artifacts larger than the configured cache limit bypass disk storage and stream directly from the upstream mirror. The collector removes expired objects and enforces the configured cache ceiling without deleting objects being fetched or revalidated.
+
 ## Existing clients
 
 APT sources continue to use the existing mirror-style route:
@@ -129,21 +162,17 @@ Features intentionally outside this replacement include private hosted indexes, 
 
 ## Upstream code and build
 
-The repository keeps Pacoloco as a Git submodule:
-
-- `deps/pacoloco` → [anatol/pacoloco](https://github.com/anatol/pacoloco)
-
-APT uses Debian's maintained `apt-cacher-ng` package. The native PyPI mirror is part of the gateway binary and has no Python or external runtime dependency.
+Pacman and PyPI are implemented directly in the Go gateway. They do not require external daemons, Git submodules, Python, CGO, or a separate build stage. APT continues to use Debian's maintained `apt-cacher-ng` package.
 
 Build locally:
 
 ```sh
-git clone --recurse-submodules https://github.com/2kfi/gocahcer.git
+git clone https://github.com/2kfi/gocahcer.git
 cd gocahcer
 docker compose build
 ```
 
-The Go gateway builds with `CGO_ENABLED=0`. The separate Pacoloco build remains unchanged. CI tests the OCI implementation, gateway, and native PyPI packages, then builds the final image.
+The gateway builds with `CGO_ENABLED=0`. CI tests the OCI implementation and gateway (including native PyPI and Pacman), runs race and vet checks, and builds the final image.
 
 ## OCI note
 

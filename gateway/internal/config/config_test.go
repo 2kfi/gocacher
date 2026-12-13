@@ -15,15 +15,23 @@ listen: ":8080"
 oci:
   config_file: ../OCI/regproxy.yaml
 pacman:
-  backend: http://pacoloco:9129
+  cache_dir: /cache/pacman
+  max_cache_size: 1048576
+  metadata_ttl: 5m
+  package_ttl: 720h
+  gc_interval: 30m
+  request_timeout: 1h
+  dial_timeout: 10s
+  response_header_timeout: 30s
+  retries: 2
   architectures:
     x86_64:
-      pacoloco_repo: archlinux_x86_64
+      mirrors: [https://mirror.example/archlinux]
       paths:
         core: core/os/x86_64
         multilib: multilib/os/x86_64
     aarch64:
-      pacoloco_repo: archlinux_aarch64
+      mirrors: [https://arm.example]
       paths:
         core: core/os/aarch64
   repositories:
@@ -73,6 +81,42 @@ devpi:
 	}
 }
 
+func TestLoadFileWithSingleConfiguredArchitecture(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gocache.yaml")
+	raw := `
+listen: ":8080"
+oci:
+  config_file: oci.yaml
+pacman:
+  cache_dir: /cache/pacman
+  max_cache_size: 1048576
+  architectures:
+    x86_64:
+      mirrors: [https://mirror.example]
+      paths:
+        core: core/os/x86_64
+        extra: extra/os/x86_64
+        multilib: multilib/os/x86_64
+`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Pacman.Architectures) != 1 {
+		t.Fatalf("unexpected default architectures survived YAML load: %#v", cfg.Pacman.Architectures)
+	}
+	for _, repository := range cfg.Pacman.Repositories {
+		for _, arch := range repository.Architectures {
+			if arch != "x86_64" {
+				t.Fatalf("unconfigured architecture %q remains in repository matrix", arch)
+			}
+		}
+	}
+}
+
 func TestPackageBackendsAreOptional(t *testing.T) {
 	cfg := validConfig()
 	if err := cfg.Validate(); err != nil {
@@ -83,9 +127,8 @@ func TestPackageBackendsAreOptional(t *testing.T) {
 func TestValidateRejectsUnavailableRepository(t *testing.T) {
 	cfg := Default()
 	cfg.OCI.ConfigFile = "oci.yaml"
-	cfg.Pacman.Backend = "http://pacoloco:9129"
 	cfg.Pacman.Architectures = map[string]Architecture{
-		"aarch64": {PacolocoRepo: "archlinux_aarch64", Paths: map[string]string{"core": "core/os/aarch64"}},
+		"aarch64": {Mirrors: []string{"https://arm.example"}, Paths: map[string]string{"core": "core/os/aarch64"}},
 	}
 	cfg.Pacman.Repositories = map[string]Repository{"multilib": {Architectures: []string{"aarch64"}}}
 	err := cfg.Validate()
@@ -187,15 +230,19 @@ func TestValidateRejectsPrefixesThatNeedEscaping(t *testing.T) {
 func validConfig() Config {
 	cfg := Default()
 	cfg.OCI.ConfigFile = "oci.yaml"
-	cfg.Pacman.Backend = "http://pacoloco:9129"
+	cfg.Pacman.CacheDir = "/tmp/gocache-pacman-test"
+	cfg.Pacman.MaxCacheSize = 1 << 20
 	cfg.Pacman.Architectures = map[string]Architecture{
 		"x86_64": {
-			PacolocoRepo: "archlinux_x86_64",
-			Paths:        map[string]string{"core": "core/os/x86_64", "multilib": "multilib/os/x86_64"},
+			Mirrors: []string{"https://mirror.example"},
+			Paths: map[string]string{
+				"core": "core/os/x86_64",
+				"multilib": "multilib/os/x86_64",
+			},
 		},
 	}
 	cfg.Pacman.Repositories = map[string]Repository{
-		"core":     {Architectures: []string{"x86_64"}},
+		"core": {Architectures: []string{"x86_64"}},
 		"multilib": {Architectures: []string{"x86_64"}},
 	}
 	return cfg

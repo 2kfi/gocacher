@@ -28,14 +28,22 @@ type OCI struct {
 }
 
 type Pacman struct {
-	Backend       string                  `yaml:"backend"`
-	Architectures map[string]Architecture `yaml:"architectures"`
-	Repositories  map[string]Repository   `yaml:"repositories"`
+	CacheDir              string                  `yaml:"cache_dir"`
+	MaxCacheSize          int64                   `yaml:"max_cache_size"`
+	MetadataTTL           string                  `yaml:"metadata_ttl"`
+	PackageTTL            string                  `yaml:"package_ttl"`
+	GCInterval            string                  `yaml:"gc_interval"`
+	RequestTimeout        string                  `yaml:"request_timeout"`
+	DialTimeout           string                  `yaml:"dial_timeout"`
+	ResponseHeaderTimeout string                  `yaml:"response_header_timeout"`
+	Retries               int                     `yaml:"retries"`
+	Architectures         map[string]Architecture `yaml:"architectures"`
+	Repositories          map[string]Repository   `yaml:"repositories"`
 }
 
 type Architecture struct {
-	PacolocoRepo string            `yaml:"pacoloco_repo"`
-	Paths        map[string]string `yaml:"paths"`
+	Mirrors []string          `yaml:"mirrors"`
+	Paths   map[string]string `yaml:"paths"`
 }
 
 type Repository struct {
@@ -77,6 +85,34 @@ type PyPI struct {
 func Default() Config {
 	return Config{
 		Listen: ":8080",
+		Pacman: Pacman{
+			CacheDir: "/var/cache/gocache/pacman",
+			MaxCacheSize: 100 << 30,
+			MetadataTTL: "5m",
+			PackageTTL: "720h",
+			GCInterval: "30m",
+			RequestTimeout: "1h",
+			DialTimeout: "10s",
+			ResponseHeaderTimeout: "30s",
+			Retries: 2,
+			Architectures: map[string]Architecture{
+				"x86_64": {
+					Paths: map[string]string{
+						"core": "core/os/x86_64", "extra": "extra/os/x86_64", "multilib": "multilib/os/x86_64",
+					},
+				},
+				"aarch64": {
+					Paths: map[string]string{
+						"core": "core/os/aarch64", "extra": "extra/os/aarch64",
+					},
+				},
+			},
+			Repositories: map[string]Repository{
+				"core": {Architectures: []string{"x86_64", "aarch64"}},
+				"extra": {Architectures: []string{"x86_64", "aarch64"}},
+				"multilib": {Architectures: []string{"x86_64"}},
+			},
+		},
 		APT:    PackageProxy{Prefix: "/apt/", StripPrefix: true},
 		PyPI: PyPI{
 			Prefix: "/root/pypi/", SearchPrefix: "/devpi/",
@@ -97,6 +133,38 @@ func LoadFile(path string) (Config, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return cfg, err
+	}
+	// yaml.v3 merges maps into Default(). Replace user-supplied Pacman maps
+	// so omitted architectures do not survive with empty mirror lists.
+	var explicit struct {
+		Pacman struct {
+			Architectures map[string]Architecture `yaml:"architectures"`
+			Repositories  map[string]Repository   `yaml:"repositories"`
+		} `yaml:"pacman"`
+	}
+	if err := yaml.Unmarshal(raw, &explicit); err != nil {
+		return cfg, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if explicit.Pacman.Architectures != nil {
+		cfg.Pacman.Architectures = explicit.Pacman.Architectures
+		if explicit.Pacman.Repositories != nil {
+			cfg.Pacman.Repositories = explicit.Pacman.Repositories
+		} else {
+			for name, repository := range cfg.Pacman.Repositories {
+				filtered := make([]string, 0, len(repository.Architectures))
+				for _, arch := range repository.Architectures {
+					if _, ok := cfg.Pacman.Architectures[arch]; ok {
+						filtered = append(filtered, arch)
+					}
+				}
+				if len(filtered) == 0 {
+					delete(cfg.Pacman.Repositories, name)
+				} else {
+					repository.Architectures = filtered
+					cfg.Pacman.Repositories[name] = repository
+				}
+			}
+		}
 	}
 	if err := yaml.Unmarshal(raw, &cfg); err != nil {
 		return cfg, fmt.Errorf("parse %s: %w", path, err)
@@ -124,45 +192,8 @@ func (c *Config) Validate() error {
 	if c.OCI.ConfigFile == "" {
 		return errors.New("oci.config_file is required")
 	}
-	if c.Pacman.Backend == "" {
-		return errors.New("pacman.backend is required")
-	}
-	u, err := url.Parse(c.Pacman.Backend)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return fmt.Errorf("pacman.backend must be an absolute URL: %q", c.Pacman.Backend)
-	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return fmt.Errorf("pacman.backend scheme must be http or https, got %q", u.Scheme)
-	}
-	if len(c.Pacman.Architectures) == 0 {
-		return errors.New("pacman.architectures must not be empty")
-	}
-	if len(c.Pacman.Repositories) == 0 {
-		return errors.New("pacman.repositories must not be empty")
-	}
-	for arch, a := range c.Pacman.Architectures {
-		if a.PacolocoRepo == "" {
-			return fmt.Errorf("pacman architecture %q: pacoloco_repo is required", arch)
-		}
-		for repo, path := range a.Paths {
-			if err := validateRelativePath(path); err != nil {
-				return fmt.Errorf("pacman architecture %q repository %q: %w", arch, repo, err)
-			}
-		}
-	}
-	for repo, r := range c.Pacman.Repositories {
-		if len(r.Architectures) == 0 {
-			return fmt.Errorf("pacman repository %q has no architectures", repo)
-		}
-		for _, arch := range r.Architectures {
-			a, ok := c.Pacman.Architectures[arch]
-			if !ok {
-				return fmt.Errorf("pacman repository %q references unknown architecture %q", repo, arch)
-			}
-			if a.Paths[repo] == "" {
-				return fmt.Errorf("pacman repository %q is not available for architecture %q", repo, arch)
-			}
-		}
+	if err := validatePacman(c.Pacman); err != nil {
+		return err
 	}
 	if err := validatePackageProxy("apt", c.APT); err != nil {
 		return err
@@ -183,6 +214,98 @@ func (c *Config) Validate() error {
 		return errors.New("pypi.prefix and legacy devpi prefix must not overlap")
 	}
 	return nil
+}
+
+func validatePacman(p Pacman) error {
+	if strings.TrimSpace(p.CacheDir) == "" {
+		return errors.New("pacman.cache_dir is required")
+	}
+	if p.MaxCacheSize <= 0 {
+		return errors.New("pacman.max_cache_size must be greater than zero")
+	}
+	if p.Retries < 0 || p.Retries > 10 {
+		return errors.New("pacman.retries must be between 0 and 10")
+	}
+	for name, value := range map[string]string{
+		"metadata_ttl": p.MetadataTTL, "package_ttl": p.PackageTTL,
+		"gc_interval": p.GCInterval, "request_timeout": p.RequestTimeout,
+		"dial_timeout": p.DialTimeout, "response_header_timeout": p.ResponseHeaderTimeout,
+	} {
+		if _, err := time.ParseDuration(value); err != nil || value == "" {
+			return fmt.Errorf("pacman.%s must be a valid Go duration", name)
+		}
+		d, _ := time.ParseDuration(value)
+		if d <= 0 {
+			return fmt.Errorf("pacman.%s must be positive", name)
+		}
+	}
+	if len(p.Architectures) == 0 {
+		return errors.New("pacman.architectures must not be empty")
+	}
+	if len(p.Repositories) == 0 {
+		return errors.New("pacman.repositories must not be empty")
+	}
+	for arch, architecture := range p.Architectures {
+		if !validConfigName(arch) {
+			return fmt.Errorf("invalid pacman architecture name %q", arch)
+		}
+		if len(architecture.Mirrors) == 0 {
+			return fmt.Errorf("pacman architecture %q must configure at least one mirror", arch)
+		}
+		for _, raw := range architecture.Mirrors {
+			u, err := url.Parse(raw)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") ||
+				u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+				return fmt.Errorf("pacman architecture %q has invalid mirror URL %q", arch, raw)
+			}
+			for _, segment := range strings.Split(strings.Trim(u.Path, "/"), "/") {
+				if segment == "." || segment == ".." || strings.Contains(segment, "\\") {
+					return fmt.Errorf("pacman mirror URL %q has an unsafe path", raw)
+				}
+			}
+		}
+		for repo, upstreamPath := range architecture.Paths {
+			if !validConfigName(repo) {
+				return fmt.Errorf("invalid pacman repository name %q", repo)
+			}
+			if err := validateRelativePath(upstreamPath); err != nil {
+				return fmt.Errorf("pacman architecture %q repository %q: %w", arch, repo, err)
+			}
+		}
+	}
+	for repo, repository := range p.Repositories {
+		if !validConfigName(repo) || len(repository.Architectures) == 0 {
+			return fmt.Errorf("pacman repository %q must be named and have at least one architecture", repo)
+		}
+		seen := make(map[string]struct{})
+		for _, arch := range repository.Architectures {
+			if _, ok := seen[arch]; ok {
+				return fmt.Errorf("pacman repository %q repeats architecture %q", repo, arch)
+			}
+			seen[arch] = struct{}{}
+			architecture, ok := p.Architectures[arch]
+			if !ok {
+				return fmt.Errorf("pacman repository %q references unknown architecture %q", repo, arch)
+			}
+			if architecture.Paths[repo] == "" {
+				return fmt.Errorf("pacman repository %q is not available for architecture %q", repo, arch)
+			}
+		}
+	}
+	return nil
+}
+
+func validConfigName(value string) bool {
+	if value == "" || value == "." || value == ".." {
+		return false
+	}
+	for _, r := range value {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 func validatePackageProxy(name string, p PackageProxy) error {

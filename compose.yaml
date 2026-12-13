@@ -17,12 +17,12 @@ services:
       - oci-cache:/var/lib/regproxy
       - pypi-cache:/var/cache/gocache/pypi
       - apt-cache:/var/cache/apt-cacher-ng
-      - pacman-cache:/var/cache/pacoloco
+      - pacman-cache:/var/cache/gocache/pacman
       - oci-exports:/exports
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider --timeout=3 http://127.0.0.1:8080/healthz && wget -q --spider --timeout=3 http://127.0.0.1:8080/root/pypi/+simple/ && wget -q --spider --timeout=3 http://127.0.0.1:8080/devpi/+search && wget -q --spider --timeout=3 http://127.0.0.1:3142/acng-report.html && wget -q --spider --timeout=3 http://127.0.0.1:9129/metrics"]
+      test: ["CMD", "/usr/local/sbin/gocache-healthcheck"]
       interval: 30s
-      timeout: 5s
+      timeout: 10s
       start_period: 30s
       retries: 3
 

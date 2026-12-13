@@ -2,10 +2,10 @@
 
 | Component | Source | Integration |
 | --- | --- | --- |
-| Pacoloco | https://github.com/anatol/pacoloco | Git submodule at `deps/pacoloco`; built from its pinned checkout |
-| devpi-server + devpi-web | https://github.com/devpi/devpi | One Git submodule at `deps/devpi`; installed from `server/` and `web/` |
-| apt-cacher-ng | https://salsa.debian.org/blade/apt-cacher-ng | Installed from Debian's maintained binary package; Debian's source VCS is Salsa |
+| Native Pacman repository cache | `gateway/internal/pacman/` in this repository | In-process Go implementation; no external daemon or submodule |
+| Native PyPI mirror and search | `gateway/internal/pypi/` in this repository | In-process Go implementation; no Python runtime |
+| apt-cacher-ng | https://salsa.debian.org/blade/apt-cacher-ng | Installed from Debian's maintained binary package |
 | Custom OCI registry/cache | `OCI/` in this repository | Built into the unified Go gateway |
 | Uploaded OCI image exporter | `OCI_puller.py` supplied separately | CLI archive exporter, not a network service |
 
-GitHub-hosted components remain separate repositories. Their commit pointers are updated by Dependabot or with `git submodule update --remote --merge`; no upstream source tree is copied into this repository.
+The AIO image has no Git submodule dependencies. The native package-cache implementations are built into the CGO-disabled Go gateway; apt-cacher-ng is installed from Debian.
