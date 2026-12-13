@@ -22,8 +22,6 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
-        with:
-
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
@@ -46,8 +44,6 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
-        with:
-
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
