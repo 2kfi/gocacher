@@ -2,7 +2,10 @@ package pacman
 
 import (
 	"bytes"
+	"errors"
+	"os"
 	"fmt"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -388,8 +391,10 @@ func TestLargeDownloadStreamsToDisk(t *testing.T) {
 }
 
 func TestPathTraversalAndInvalidMethodsAreRejected(t *testing.T) {
+	var unsafeRequest atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Fatal("unsafe request reached upstream")
+		unsafeRequest.Store(true)
+		http.Error(w, "unexpected unsafe request", http.StatusBadRequest)
 	}))
 	defer upstream.Close()
 	h := newTestHandler(t, testConfig(t.TempDir(), upstream.URL))
@@ -408,6 +413,80 @@ func TestPathTraversalAndInvalidMethodsAreRejected(t *testing.T) {
 	rec := perform(h, http.MethodPost, "/pacman/repos/x86_64/core/core.db", nil)
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
 		t.Fatalf("POST status=%d Allow=%q", rec.Code, rec.Header().Get("Allow"))
+	}
+	if unsafeRequest.Load() {
+		t.Fatal("unsafe request reached upstream")
+	}
+}
+
+func TestDiskCacheIntegrityAndGarbageCollection(t *testing.T) {
+	root := t.TempDir()
+	cache, err := newDiskCache(root, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if _, err := cache.store("expired", strings.NewReader("meta"), 4, nil, false, "mirror"); err != nil {
+		t.Fatal(err)
+	}
+	expired, err := os.ReadFile(cache.metadataPath("expired"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta cacheMetadata
+	if err := json.Unmarshal(expired, &meta); err != nil {
+		t.Fatal(err)
+	}
+	meta.FetchedAt = now.Add(-time.Hour)
+	if err := writeJSONAtomic(cache.metadataPath("expired"), &meta); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.collect(now, time.Minute, time.Hour, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cache.objectPath("expired")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired metadata object still exists: %v", err)
+	}
+
+	if _, err := cache.store("corrupt", strings.NewReader("good"), 4, nil, true, "mirror"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cache.objectPath("corrupt"), []byte("evil"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	future := now.Add(time.Second)
+	if err := os.Chtimes(cache.objectPath("corrupt"), future, future); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := cache.open("corrupt"); err == nil {
+		t.Fatal("checksum corruption was not detected")
+	}
+	if _, err := os.Stat(cache.objectPath("corrupt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("corrupt object was not removed: %v", err)
+	}
+
+	// Enforce the size limit by evicting the least recently accessed object.
+	if _, err := cache.store("old", strings.NewReader("1234"), 4, nil, true, "mirror"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cache.store("new", strings.NewReader("5678"), 4, nil, true, "mirror"); err != nil {
+		t.Fatal(err)
+	}
+	oldTime, newTime := now.Add(-time.Hour), now
+	if err := os.Chtimes(cache.objectPath("old"), oldTime, oldTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(cache.objectPath("new"), newTime, newTime); err != nil {
+		t.Fatal(err)
+	}
+	if err := cache.collect(now, time.Hour, time.Hour, func(string) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cache.objectPath("old")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("least-recently-used object was not evicted: %v", err)
+	}
+	if _, err := os.Stat(cache.objectPath("new")); err != nil {
+		t.Fatalf("newest object was evicted: %v", err)
 	}
 }
 

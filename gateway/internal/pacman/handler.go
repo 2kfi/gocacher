@@ -363,7 +363,7 @@ func (h *Handler) serveCached(w http.ResponseWriter, r *http.Request, rt route, 
 	if meta.ETag != "" {
 		w.Header().Set("ETag", meta.ETag)
 	}
-	modTime := parseHeaderTime(meta.LastModified, meta.FetchedAt)
+	modTime := parseHeaderTime(meta.LastModified, time.Time{})
 	if !modTime.IsZero() {
 		w.Header().Set("Last-Modified", modTime.UTC().Format(http.TimeFormat))
 	}
