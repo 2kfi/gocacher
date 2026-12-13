@@ -114,7 +114,7 @@ func Default() Config {
 			},
 		},
 		APT:    PackageProxy{Prefix: "/apt/", StripPrefix: true},
-		PyPI: PyPI{
+		PyPI:   PyPI{
 			Prefix: "/root/pypi/", SearchPrefix: "/devpi/",
 			UpstreamIndexURL: "https://pypi.org/simple/",
 			MetadataURL:      "https://pypi.org/pypi/",
@@ -124,7 +124,7 @@ func Default() Config {
 			ArtifactTTL: "8760h", UpstreamTimeout: "30m",
 			SearchRefreshInterval: "6h", MetadataPerRefresh: 500, Retries: 2,
 		},
-		DevPI: PackageProxy{Prefix: "/devpi/", StripPrefix: true},
+		DevPI:  PackageProxy{Prefix: "/devpi/", StripPrefix: true},
 	}
 }
 
