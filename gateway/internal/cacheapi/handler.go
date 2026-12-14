@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	prefetchPath        = "/api/v1/cache/prefetch"
-	maxRequest          = 1 << 20
-	maxDependencyCount  = 512
+	prefetchPath       = "/api/v1/cache/prefetch"
+	maxRequest         = 1 << 20
+	maxDependencyCount = 512
 )
 
 // Config wires the resolver to the actual cache handlers. Requests cannot
