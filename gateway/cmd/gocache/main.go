@@ -142,7 +142,7 @@ func run() error {
 	handler := gateway.New(gateway.Routes{
 		OCI: registry.Handler(), Pacman: pacmanHandler,
 		APT: aptHandler, PyPI: pypiServer, DevPI: pypiServer.SearchHandler(),
-		CacheAPI: cacheAPI,
+		CacheAPI:  cacheAPI,
 		APTPrefix: cfg.APT.Prefix, PyPIPrefix: pypiConfig.PublicPrefix,
 		DevPIPrefix: searchPrefix,
 	})

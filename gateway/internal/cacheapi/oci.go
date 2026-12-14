@@ -19,7 +19,7 @@ const (
 )
 
 type ociDescriptor struct {
-	Digest string `json:"digest"`
+	Digest   string `json:"digest"`
 	Platform struct {
 		OS           string `json:"os"`
 		Architecture string `json:"architecture"`
