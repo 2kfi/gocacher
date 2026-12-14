@@ -39,6 +39,9 @@ func TestExportImportGzipAndPlainTar(t *testing.T) {
 
 func TestImportRejectsUnknownComponent(t *testing.T) {
 	source := t.TempDir()
+	if err := os.WriteFile(filepath.Join(source, "cached-object"), []byte("cached bytes"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	var archive bytes.Buffer
 	if err := Export(&archive, []Component{{Name: "oci", Root: source}}, false); err != nil {
 		t.Fatal(err)
