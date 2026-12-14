@@ -61,7 +61,9 @@ jobs:
         working-directory: gateway
         env:
           CGO_ENABLED: "0"
-        run: go build -trimpath -ldflags="-s -w" -o /tmp/gocache ./cmd/gocache
+        run: |
+          go build -trimpath -ldflags="-s -w" -o /tmp/gocache ./cmd/gocache
+          go build -trimpath -ldflags="-s -w" -o /tmp/gocahcer ./cmd/gocahcer
 
   container:
     runs-on: ubuntu-latest

@@ -12,6 +12,7 @@ type Routes struct {
 	APT         http.Handler
 	PyPI        http.Handler
 	DevPI       http.Handler // Native search handler mounted at the legacy /devpi/ prefix.
+	CacheAPI    http.Handler
 	APTPrefix   string
 	PyPIPrefix  string
 	DevPIPrefix string
@@ -39,6 +40,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if path == "/api/v1/cache/prefetch" && h.routes.CacheAPI != nil {
+		h.routes.CacheAPI.ServeHTTP(w, r)
 		return
 	}
 	switch {

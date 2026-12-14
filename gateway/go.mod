@@ -4,6 +4,7 @@ go 1.27.2
 
 require (
 	github.com/arkan/regproxy v0.0.0
+	github.com/klauspost/compress v1.20.1
 	gopkg.in/yaml.v3 v3.0.1
 )
 
