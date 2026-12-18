@@ -2,7 +2,7 @@
 
 > **Document status:** Agent instructions and working brand brief.
 >
-> **Visual identity status:** Not final. The SVG in `branding/concepts/gocacher-logo.svg` is a proposed concept only. It is not an approved final logo, palette, or design system.
+> **Visual identity status:** Undecided. Three hand-authored SVG directions are available in `branding/concepts/`; none is an approved final logo, palette, or design system.
 >
 > **Owner approval is mandatory for major creative decisions.** Agents may research, audit, write proposals, and make reversible low-impact improvements, but must not independently finalize or replace the identity.
 
@@ -115,11 +115,17 @@ Use short paragraphs, descriptive headings, and tables when they help readers co
 
 ## 5. Visual identity and approval status
 
-### Current concept
+### Current concept study
 
-`branding/concepts/gocacher-logo.svg` is an initial, editable vector concept. It explores a G-shaped gateway metaphor: multiple package inputs converging into one route.
+Three hand-authored, editable SVG proposals are available:
 
-It is intentionally a **draft**. The symbol, wordmark treatment, proportions, and blue/charcoal colors have not been approved. Do not present this concept as the official identity or proliferate it into product surfaces without owner approval.
+- `branding/concepts/gocacher-concept-01-junction.svg` — four independent blocks around one shared center.
+- `branding/concepts/gocacher-concept-02-layers.svg` — a compact stack representing reusable cached data.
+- `branding/concepts/gocacher-concept-03-aperture.svg` — four separate corners framing one endpoint.
+
+The comparison board is `branding/concepts/gocacher-logo-concepts.svg`.
+
+These are deliberately different design directions, not three colorways of one design. None is the official logo. The concept study uses provisional colors and type styling solely to make the options readable side by side. Do not select, polish into a final identity, or apply any option to product surfaces without owner approval.
 
 ### No final design tokens yet
 
@@ -150,7 +156,7 @@ When preparing a final logo proposal:
 - Preserve clear space and aspect ratio.
 - Do not add shadows, bevels, textures, glows, or extra decorations unless the owner approves them.
 - Do not embed a slogan into the mark.
-- Do not substitute a generated promotional poster or mockup for a usable logo asset.
+- Prefer precise, editable vector construction for logo artwork; use generated imagery only as optional mood exploration, never as the authoritative logo source.
 
 Do not replace or delete an approved logo without explicit approval.
 
