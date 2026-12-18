@@ -24,7 +24,7 @@ Requirements: Docker Engine with the Docker Compose plugin.
 
 ```sh
 git clone https://github.com/2kfi/gocacher.git
-cd gocahcer
+cd gocacher
 cp .env.example .env
 ```
 
@@ -289,7 +289,7 @@ Build locally:
 
 ```sh
 git clone https://github.com/2kfi/gocacher.git
-cd gocahcer
+cd gocacher
 docker compose build
 ```
 
@@ -301,6 +301,8 @@ The in-tree Go implementation under `OCI/` is the HTTP OCI registry/cache used b
 
 
 ## Exporting and importing cache archives
+
+The current Compose service/container name and bundled archive CLI still use the legacy identifier `gocahcer` in the repository. This branding update leaves those operational names unchanged so existing deployment commands keep working; changing them should be handled as a separate compatibility migration.
 
 The image includes the `gocahcer` CLI alongside the gateway. It can export any combination of the four persistent cache backends: OCI, APT, Pacman, and pip/PyPI. With no component names, all four are exported. PyPI's search-index file is included when it is stored inside the configured PyPI cache directory (the default configuration does this).
 
