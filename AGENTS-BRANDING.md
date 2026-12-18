@@ -117,15 +117,16 @@ Use short paragraphs, descriptive headings, and tables when they help readers co
 
 ### Current concept study
 
-Three hand-authored, editable SVG proposals are available:
+Four hand-authored, editable SVG directions are available:
 
 - `branding/concepts/gocacher-concept-01-junction.svg` — four independent blocks around one shared center.
 - `branding/concepts/gocacher-concept-02-layers.svg` — a compact stack representing reusable cached data.
 - `branding/concepts/gocacher-concept-03-aperture.svg` — four separate corners framing one endpoint.
+- `branding/concepts/gocacher-concept-04-junction-layers.svg` — a combined direction: four package-source nodes feed a central layered cache.
 
-The comparison board is `branding/concepts/gocacher-logo-concepts.svg`.
+The comparison board for the original three options is `branding/concepts/gocacher-logo-concepts.svg`.
 
-These are deliberately different design directions, not three colorways of one design. None is the official logo. The concept study uses provisional colors and type styling solely to make the options readable side by side. Do not select, polish into a final identity, or apply any option to product surfaces without owner approval.
+The combined direction is a response to the owner's request to mix Concepts 1 and 2. All directions remain proposals. The concept study uses provisional colors and type styling solely to make the options readable. Do not treat any option as official or apply it to product surfaces without owner approval.
 
 ### No final design tokens yet
 
