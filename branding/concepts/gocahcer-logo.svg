@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="520" height="128" viewBox="0 0 520 128" role="img" aria-labelledby="title desc">
+  <title id="title">gocahcer — logo concept</title>
+  <desc id="desc">A draft G-shaped gateway symbol representing multiple package inputs converging into one route, paired with the gocahcer wordmark.</desc>
+  <g transform="translate(8 4)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M94 22H61C39 22 22 39 22 61S39 100 61 100H83C99 100 111 88 111 72V61H80"
+      stroke="#263449" stroke-width="11"/>
+    <path d="M32 45H56M32 61H56M32 77H56" stroke="#3267D6" stroke-width="6"/>
+    <path d="M56 61H115M104 50L115 61L104 72" stroke="#3267D6" stroke-width="6"/>
+  </g>
+  <text x="154" y="83" fill="#263449" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="58" font-weight="700" letter-spacing="-2.5">gocahcer</text>
+</svg>
