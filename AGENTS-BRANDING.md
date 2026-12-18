@@ -1,12 +1,12 @@
-# AGENTS-BRANDING.md — gocahcer
+# AGENTS-BRANDING.md — gocacher
 
 > **Document status:** Agent instructions and working brand brief.
 >
-> **Visual identity status:** Not final. The SVG in `branding/concepts/gocahcer-logo.svg` is a proposed concept only. It is not an approved final logo, palette, or design system.
+> **Visual identity status:** Not final. The SVG in `branding/concepts/gocacher-logo.svg` is a proposed concept only. It is not an approved final logo, palette, or design system.
 >
 > **Owner approval is mandatory for major creative decisions.** Agents may research, audit, write proposals, and make reversible low-impact improvements, but must not independently finalize or replace the identity.
 
-This document governs brand identity, visual design, brand-facing copy, repository presentation, diagrams, and marketing materials for **gocahcer**.
+This document governs brand identity, visual design, brand-facing copy, repository presentation, diagrams, and marketing materials for **gocacher**.
 
 It does not override product behavior, implementation requirements, security boundaries, or technical documentation. When a brand claim conflicts with the software, the software wins.
 
@@ -14,7 +14,7 @@ It does not override product behavior, implementation requirements, security bou
 
 ## 1. Mission and product definition
 
-gocahcer is a **self-hosted package and container cache gateway**. It brings several package and image cache services behind one Go gateway and one public HTTP port.
+gocacher is a **self-hosted package and container cache gateway**. It brings several package and image cache services behind one Go gateway and one public HTTP port.
 
 The project currently documents these areas:
 
@@ -30,7 +30,7 @@ Only the gateway is published on port 8080 by the container configuration. Inter
 
 ### The product is not
 
-Do not describe gocahcer as:
+Do not describe gocacher as:
 
 - A general-purpose package manager or package installer.
 - A full replacement for every feature of devpi.
@@ -55,7 +55,7 @@ A person should understand what the product does from the name, opening descript
 The central idea is several cache protocols behind one gateway. Communicate the actual supported ecosystems and routes. Do not imply universal compatibility beyond what the implementation documents.
 
 ### Operator control
-gocahcer is deployed and operated by the user. The identity should feel appropriate for self-hosted infrastructure and systems administration.
+gocacher is deployed and operated by the user. The identity should feel appropriate for self-hosted infrastructure and systems administration.
 
 ### Engineering credibility
 Prefer precise details, readable layouts, honest constraints, and real screenshots over decorative claims or exaggerated performance language.
@@ -67,9 +67,10 @@ Use a recognizable visual idea and a small number of deliberate design elements.
 
 ## 3. Naming and written identity
 
-- The repository and product spelling is **gocahcer**. Preserve this exact spelling, including the unusual letter order.
-- Use lowercase `gocahcer` in headings, prose, code examples, filenames, and the wordmark unless the owner explicitly approves a case change.
-- Do not silently rename it to “gocacher,” “GoCacher,” or another spelling.
+- The product name is **gocacher**. Preserve this exact spelling in all human-facing brand materials.
+- Use lowercase `gocacher` in headings, prose, the wordmark, and user-facing asset filenames unless the owner explicitly approves a case change.
+- The current GitHub repository slug, `gocahcer`, is a typo in the repository name, not the product name. Never copy that typo into brand materials.
+- Some existing deployment identifiers and the archive CLI still use the legacy spelling `gocahcer`. Do not change operational identifiers as part of a branding-only change; handle those in a separately tested compatibility migration.
 - Do not invent an expanded name or acronym.
 - CLI commands and configuration identifiers must match the repository exactly.
 
@@ -116,7 +117,7 @@ Use short paragraphs, descriptive headings, and tables when they help readers co
 
 ### Current concept
 
-`branding/concepts/gocahcer-logo.svg` is an initial, editable vector concept. It explores a G-shaped gateway metaphor: multiple package inputs converging into one route.
+`branding/concepts/gocacher-logo.svg` is an initial, editable vector concept. It explores a G-shaped gateway metaphor: multiple package inputs converging into one route.
 
 It is intentionally a **draft**. The symbol, wordmark treatment, proportions, and blue/charcoal colors have not been approved. Do not present this concept as the official identity or proliferate it into product surfaces without owner approval.
 
@@ -161,7 +162,7 @@ The README is a technical front door, not a long advertisement.
 
 The first screen should answer:
 
-1. What is gocahcer?
+1. What is gocacher?
 2. Which ecosystems and protocols are supported?
 3. Why would an operator use it?
 4. How can it be started?
@@ -290,7 +291,7 @@ Do not copy their logos, names, color systems, typography, illustrations, slogan
 
 Before presenting any brand-facing work, verify:
 
-- [ ] The name is spelled exactly `gocahcer`.
+- [ ] The name is spelled exactly `gocacher`.
 - [ ] Every product statement matches current implementation or documentation.
 - [ ] No unsupported capability, performance, or security claim was added.
 - [ ] The work respects the currently approved identity—or is clearly marked as a proposal.
