@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="120" viewBox="0 0 560 120" role="img" aria-labelledby="title desc">
+  <title id="title">gocacher</title>
+  <desc id="desc">A restrained geometric G monogram with a mint terminal and lowercase gocacher wordmark.</desc>
+  <defs>
+    <style>
+      .mark { fill: none; stroke: #477F73; stroke-width: 10; stroke-linecap: round; stroke-linejoin: round; }
+      .word { fill: #202725; font-family: Inter, Manrope, "Segoe UI", sans-serif; font-size: 47px; font-weight: 650; letter-spacing: -2.2px; }
+      .sub { fill: #66736F; font-family: Inter, Manrope, "Segoe UI", sans-serif; font-size: 10px; font-weight: 600; letter-spacing: 3.1px; }
+    </style>
+  </defs>
+  <g transform="translate(10 9)">
+    <path class="mark" d="M70 24.5 A34 34 0 1 0 79.5 60.5 L79.5 47.5 L56 47.5" />
+    <circle cx="56" cy="47.5" r="4.2" fill="#477F73" />
+  </g>
+  <text class="word" x="112" y="69">gocacher</text>
+  <text class="sub" x="115" y="91">PACKAGE CACHE GATEWAY</text>
+</svg>

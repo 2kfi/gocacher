@@ -1,6 +1,63 @@
-# gocahcer
+<h1 align="center">
+  <img src="branding/gocacher-logo-light.svg" alt="gocacher - package cache gateway" width="560" />
+</h1>
 
-A single-image, single-port package and container cache gateway. The OCI registry, native Go APT cache, native Go PyPI mirror, and native Go Pacman pull-through cache run in the gateway.
+**gocacher** is a self-hosted cache gateway for OCI images and APT, Pacman, and PyPI packages. It brings these services together behind one Go gateway, one Docker image, and one public HTTP port.
+
+Use it to put a cache close to your machines and build infrastructure without deploying a separate public service for every package ecosystem.
+
+## Why gocacher?
+
+- **One entry point:** OCI, APT, Pacman, and PyPI use the same gateway.
+- **Native Go cache services:** APT, PyPI, and Pacman are implemented in Go; the OCI cache is included in the repository.
+- **Self-hosted:** cache data is stored in persistent volumes you control.
+- **Useful operator tools:** export/import selected cache data and prefetch supported packages, dependencies, and image layers.
+- **Existing clients:** configure your package managers and container tools to use the gateway's documented routes.
+
+## Get started
+
+Requirements: Docker Engine with the Docker Compose plugin.
+
+```sh
+git clone https://github.com/2kfi/gocacher.git
+cd gocacher
+cp .env.example .env
+```
+
+Edit `.env` for this host. The example file uses port `8080`; for a reverse-proxy deployment, set `GOCACHE_PYPI_OUTSIDE_URL` to the externally reachable HTTPS origin.
+
+Start the gateway:
+
+```sh
+docker compose up -d --build
+```
+
+To use the published image instead of building locally:
+
+```sh
+docker compose pull
+docker compose up -d --no-build
+```
+
+The gateway listens on the host port configured by `GOCACHE_PORT` (default `8080`). Put TLS at your reverse proxy and forward traffic to the gateway. Do not publish internal service ports.
+
+## Supported services
+
+The route table below is the quickest way to see what the gateway exposes. The following sections explain each service and its configuration.
+
+## Documentation map
+
+- [Service routes](#services)
+- [Deployment and environment configuration](#deployment-details)
+- [pip/PyPI client setup](#pip-configuration)
+- [PyPI search and indexing](#package-search-and-indexing)
+- [Pacman configuration](#pacman-cache-configuration)
+- [APT configuration](#apt-mirror-configuration)
+- [Cache export and import](#exporting-and-importing-cache-archives)
+- [Prefetch API](#package-and-dependency-prefetch-api)
+- [Branding guide](AGENTS-BRANDING.md) · [Logo SVG assets](branding/)
+
+---
 
 ## Services
 
@@ -16,7 +73,7 @@ A single-image, single-port package and container cache gateway. The OCI registr
 
 Only the gateway is published on port 8080. Internal daemon ports and metrics remain private.
 
-## Run with Docker Compose
+## Deployment details
 
 Create a host-specific environment file, then start the AIO image:
 
@@ -227,8 +284,8 @@ APT, PyPI, and Pacman are native Go services built into the gateway. They do not
 Build locally:
 
 ```sh
-git clone https://github.com/2kfi/gocahcer.git
-cd gocahcer
+git clone https://github.com/2kfi/gocacher.git
+cd gocacher
 docker compose build
 ```
 
@@ -240,6 +297,8 @@ The in-tree Go implementation under `OCI/` is the HTTP OCI registry/cache used b
 
 
 ## Exporting and importing cache archives
+
+The current Compose service/container name and bundled archive CLI still use the legacy identifier `gocahcer` in the repository. This branding update leaves those operational names unchanged so existing deployment commands keep working; changing them should be handled as a separate compatibility migration.
 
 The image includes the `gocahcer` CLI alongside the gateway. It can export any combination of the four persistent cache backends: OCI, APT, Pacman, and pip/PyPI. With no component names, all four are exported. PyPI's search-index file is included when it is stored inside the configured PyPI cache directory (the default configuration does this).
 
