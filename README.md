@@ -1,4 +1,6 @@
-# gocacher
+<h1 align="center">
+  <img src="branding/gocacher-logo-light.svg" alt="gocacher - package cache gateway" width="560" />
+</h1>
 
 **gocacher** is a self-hosted cache gateway for OCI images and APT, Pacman, and PyPI packages. It brings these services together behind one Go gateway, one Docker image, and one public HTTP port.
 
@@ -53,7 +55,7 @@ The route table below is the quickest way to see what the gateway exposes. The f
 - [APT configuration](#apt-mirror-configuration)
 - [Cache export and import](#exporting-and-importing-cache-archives)
 - [Prefetch API](#package-and-dependency-prefetch-api)
-- [Branding instructions and logo concept study](AGENTS-BRANDING.md)
+- [Branding guide](AGENTS-BRANDING.md) · [Logo SVG assets](branding/)
 
 ---
 
