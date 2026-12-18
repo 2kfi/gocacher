@@ -1,6 +1,67 @@
 # gocahcer
 
-A single-image, single-port package and container cache gateway. The OCI registry, native Go APT cache, native Go PyPI mirror, and native Go Pacman pull-through cache run in the gateway.
+<p align="center">
+  <img src="branding/concepts/gocahcer-logo.svg" alt="gocahcer logo concept" width="390">
+</p>
+<p align="center"><strong>One gateway. Your packages. Your infrastructure.</strong></p>
+<p align="center"><sub>Proposed logo concept — pending owner approval.</sub></p>
+
+**gocahcer** is a self-hosted cache gateway for OCI images and APT, Pacman, and PyPI packages. It brings these services together behind one Go gateway, one Docker image, and one public HTTP port.
+
+Use it to put a cache close to your machines and build infrastructure without deploying a separate public service for every package ecosystem.
+
+## Why gocahcer?
+
+- **One entry point:** OCI, APT, Pacman, and PyPI use the same gateway.
+- **Native Go cache services:** APT, PyPI, and Pacman are implemented in Go; the OCI cache is included in the repository.
+- **Self-hosted:** cache data is stored in persistent volumes you control.
+- **Useful operator tools:** export/import selected cache data and prefetch supported packages, dependencies, and image layers.
+- **Existing clients:** configure your package managers and container tools to use the gateway's documented routes.
+
+## Get started
+
+Requirements: Docker Engine with the Docker Compose plugin.
+
+```sh
+git clone https://github.com/2kfi/gocahcer.git
+cd gocahcer
+cp .env.example .env
+```
+
+Edit `.env` for this host. The example file uses port `8080`; for a reverse-proxy deployment, set `GOCACHE_PYPI_OUTSIDE_URL` to the externally reachable HTTPS origin.
+
+Start the gateway:
+
+```sh
+docker compose up -d --build
+```
+
+To use the published image instead of building locally:
+
+```sh
+docker compose pull
+docker compose up -d --no-build
+```
+
+The gateway listens on the host port configured by `GOCACHE_PORT` (default `8080`). Put TLS at your reverse proxy and forward traffic to the gateway. Do not publish internal service ports.
+
+## Supported services
+
+The route table below is the quickest way to see what the gateway exposes. The following sections explain each service and its configuration.
+
+## Documentation map
+
+- [Service routes](#services)
+- [Deployment and environment configuration](#deployment-details)
+- [pip/PyPI client setup](#pip-configuration)
+- [PyPI search and indexing](#package-search-and-indexing)
+- [Pacman configuration](#pacman-cache-configuration)
+- [APT configuration](#apt-mirror-configuration)
+- [Cache export and import](#exporting-and-importing-cache-archives)
+- [Prefetch API](#package-and-dependency-prefetch-api)
+- [Branding instructions](AGENTS-BRANDING.md)
+
+---
 
 ## Services
 
@@ -16,7 +77,7 @@ A single-image, single-port package and container cache gateway. The OCI registr
 
 Only the gateway is published on port 8080. Internal daemon ports and metrics remain private.
 
-## Run with Docker Compose
+## Deployment details
 
 Create a host-specific environment file, then start the AIO image:
 
