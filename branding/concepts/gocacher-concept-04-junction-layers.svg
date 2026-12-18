@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="190" viewBox="0 0 680 190" role="img" aria-labelledby="title desc">
+  <title id="title">gocacher — Junction Layers concept</title>
+  <desc id="desc">Four package-source nodes connect into a three-layer cache stack, combining the Junction and Layers logo concepts.</desc>
+  <defs>
+    <linearGradient id="junction" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2784F6"/>
+      <stop offset="1" stop-color="#1654C8"/>
+    </linearGradient>
+    <linearGradient id="layerTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#28C4D2"/>
+      <stop offset="1" stop-color="#168BBA"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(16 15)">
+    <!-- Four package inputs -->
+    <g fill="url(#junction)">
+      <rect x="0" y="0" width="23" height="23" rx="6"/>
+      <rect x="125" y="0" width="23" height="23" rx="6" opacity=".78"/>
+      <rect x="0" y="125" width="23" height="23" rx="6" opacity=".78"/>
+      <rect x="125" y="125" width="23" height="23" rx="6"/>
+    </g>
+    <!-- Connections converge toward the central cache -->
+    <g fill="none" stroke="#2563EB" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M23 23 L48 48"/>
+      <path d="M125 23 L100 48"/>
+      <path d="M23 125 L48 100"/>
+      <path d="M125 125 L100 100"/>
+    </g>
+    <!-- Three cache layers -->
+    <g stroke-linejoin="round">
+      <path d="M74 31 L111 50 L74 69 L37 50 Z" fill="url(#layerTop)"/>
+      <path d="M37 59 L74 78 L111 59 L111 72 L74 91 L37 72 Z" fill="#237DBB"/>
+      <path d="M37 82 L74 101 L111 82 L111 95 L74 114 L37 95 Z" fill="#185E9C"/>
+      <path d="M37 105 L74 124 L111 105 L111 118 L74 137 L37 118 Z" fill="#124A7D"/>
+    </g>
+    <path d="M74 48 L83 52.7 L74 57.4 L65 52.7 Z" fill="#E8FCFF" opacity=".9"/>
+  </g>
+  <text x="190" y="111" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="76" font-weight="700" letter-spacing="-3.4" fill="#142033">go<tspan fill="#2563EB">cacher</tspan></text>
+  <text x="195" y="145" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="17" font-weight="500" letter-spacing=".15" fill="#64748B">ONE GATEWAY. MULTIPLE PACKAGE SOURCES.</text>
+</svg>
