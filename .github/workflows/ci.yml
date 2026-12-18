@@ -30,6 +30,9 @@ jobs:
           unformatted="$(find gateway -type f -name '*.go' -print0 | xargs -0 gofmt -l)"
           if [ -n "$unformatted" ]; then
             printf 'Go files need gofmt:\n%s\n' "$unformatted"
+            for file in $unformatted; do
+              gofmt -d "$file" || true
+            done
             exit 1
           fi
 
@@ -61,7 +64,9 @@ jobs:
         working-directory: gateway
         env:
           CGO_ENABLED: "0"
-        run: go build -trimpath -ldflags="-s -w" -o /tmp/gocache ./cmd/gocache
+        run: |
+          go build -trimpath -ldflags="-s -w" -o /tmp/gocache ./cmd/gocache
+          go build -trimpath -ldflags="-s -w" -o /tmp/gocahcer ./cmd/gocahcer
 
   container:
     runs-on: ubuntu-latest

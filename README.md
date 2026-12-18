@@ -12,15 +12,26 @@ A single-image, single-port package and container cache gateway. The OCI registr
 | `/devpi/+search.json` | Native Go search index | Programmatic JSON search |
 | `/pacman/repos/{arch}/{repo}/` | Native Go cache in `gateway/internal/pacman/` | Lazy Arch Linux repository mirror with disk-backed package and metadata caching |
 | `/apt/{mirror-host}/{repository-path}` | Native Go APT cache in `gateway/internal/aptcache` | Debian/Ubuntu disk-backed pull-through cache |
+| `POST /api/v1/cache/prefetch` | Authenticated cache resolver | Resolves and prefetches packages, dependencies, and OCI image layers across all cache backends |
 
 Only the gateway is published on port 8080. Internal daemon ports and metrics remain private.
 
 ## Run with Docker Compose
 
-Start the AIO image:
+Create a host-specific environment file, then start the AIO image:
 
 ```sh
+cp .env.example .env
+# Edit .env: set GOCACHE_PORT, TZ, and the public PyPI origin.
 docker compose up -d --build
+```
+
+The Compose file reads these values from `.env`. In particular, `GOCACHE_PYPI_OUTSIDE_URL` is passed through to the container rather than being replaced with a localhost default. For a reverse-proxy deployment, set it to the externally reachable HTTPS origin, for example:
+
+```dotenv
+GOCACHE_PORT=8080
+TZ=Asia/Amman
+GOCACHE_PYPI_OUTSIDE_URL=https://packages.example.test
 ```
 
 Persistent volumes are created for the OCI store, PyPI cache and search index, native APT object cache, native Pacman object cache, and OCI export output.
@@ -32,14 +43,7 @@ docker compose pull
 docker compose up -d --no-build
 ```
 
-For a reverse-proxy deployment, set the externally visible origin. The PyPI URLs emitted in Simple API pages are rooted at the configured public origin and always resolve back through the gateway:
-
-```sh
-GOCACHE_PYPI_OUTSIDE_URL=https://packages.example.test \
-GOCACHE_PORT=8080 docker compose up -d
-```
-
-`GOCACHE_DEVPI_OUTSIDE_URL` remains accepted during migration for deployments that already set it. It is no longer used to contact devpi; the search UI uses the local `/devpi/` route.
+The default public origin is `http://localhost:<GOCACHE_PORT>`. `GOCACHE_DEVPI_OUTSIDE_URL` remains accepted for legacy configuration compatibility; it is no longer used to contact devpi, and the native search UI is served at the local `/devpi/` route.
 
 Terminate TLS at the reverse proxy and forward requests to the gateway's single HTTP port. Do not publish internal service ports.
 
@@ -233,3 +237,92 @@ The gateway builds with `CGO_ENABLED=0`. CI checks Go formatting, OCI and gatewa
 ## OCI note
 
 The in-tree Go implementation under `OCI/` is the HTTP OCI registry/cache used by `/v2/`. The separately supplied `OCI_puller.py` is a command-line exporter; it downloads an image from a registry and writes a Docker-loadable `.tar.gz` archive for later `docker load`. It is not a registry daemon and is not started as a background service in the AIO container.
+
+
+## Exporting and importing cache archives
+
+The image includes the `gocahcer` CLI alongside the gateway. It can export any combination of the four persistent cache backends: OCI, APT, Pacman, and pip/PyPI. With no component names, all four are exported. PyPI's search-index file is included when it is stored inside the configured PyPI cache directory (the default configuration does this).
+
+Create a gzip-compressed archive:
+
+```sh
+docker compose exec gocahcer gocahcer export -o /exports/cache.tar.gz
+```
+
+Create a plain tar archive without gzip compression:
+
+```sh
+docker compose exec gocahcer gocahcer export -o /exports/cache.tar --no-gz
+```
+
+Select only the components you need by appending their names:
+
+```sh
+docker compose exec gocahcer gocahcer export -o /exports/oci-and-pip.tar.gz oci pip
+docker compose exec gocahcer gocahcer export -o /exports/apt-only.tar --no-gz apt
+```
+
+Copy an archive out of the source server:
+
+```sh
+docker cp gocahcer:/exports/cache.tar.gz ./cache.tar.gz
+```
+
+On the destination server, stop the gateway and run the importer against the same persistent cache volumes. The one-off container can read the archive from a bind mount:
+
+```sh
+docker compose stop gocahcer
+docker compose run --rm --no-deps \
+  -v "$PWD/cache.tar.gz:/tmp/cache.tar.gz:ro" \
+  --entrypoint /usr/local/bin/gocahcer \
+  gocahcer import /tmp/cache.tar.gz
+docker compose start gocahcer
+```
+
+The importer auto-detects gzip-compressed and plain tar files, so the same command accepts both `.tar` and `.tar.gz`. It validates the archive manifest and every file's SHA-256 before replacing cache files, rejects unsafe paths and non-regular tar entries, and atomically replaces each imported file. Import merges files into the destination; files absent from the archive are not deleted. Stop the gateway during import so in-memory OCI repository indexes cannot race with imported files. Use `-config <PATH>` before the file path when running the CLI with a non-default unified config.
+
+## Package and dependency prefetch API
+
+The gateway exposes `POST /api/v1/cache/prefetch`. It uses the configured OCI htpasswd credentials and calls the same in-process cache handlers used by normal clients. Requests cannot select arbitrary upstream URLs; mirror destinations are taken from operator configuration. Dependency traversal is enabled by default and can be disabled with `"dependencies": false`. Each request may contain at most 100 package/image names.
+
+Use `curl --user "$GOCACHE_USER"` so curl prompts for the password instead of putting it in shell history. Set `GOCACHE_URL` to the gateway origin.
+
+APT example:
+
+```sh
+curl --fail-with-body --user "$GOCACHE_USER" \
+  -H 'Content-Type: application/json' \
+  -d '{"ecosystem":"apt","packages":["curl"],"mirror":"deb.debian.org","repository_path":"debian","suite":"trixie","components":["main"],"architecture":"amd64"}' \
+  "$GOCACHE_URL/api/v1/cache/prefetch"
+```
+
+Pacman example:
+
+```sh
+curl --fail-with-body --user "$GOCACHE_USER" \
+  -H 'Content-Type: application/json' \
+  -d '{"ecosystem":"pacman","packages":["bash"],"architecture":"x86_64","repositories":["core","extra"]}' \
+  "$GOCACHE_URL/api/v1/cache/prefetch"
+```
+
+pip/PyPI example. `platform` is an optional wheel-tag hint; the resolver prefers a universal wheel, then a matching wheel, then a source archive:
+
+```sh
+curl --fail-with-body --user "$GOCACHE_USER" \
+  -H 'Content-Type: application/json' \
+  -d '{"ecosystem":"pip","packages":["requests"],"platform":"manylinux_2_17_x86_64"}' \
+  "$GOCACHE_URL/api/v1/cache/prefetch"
+```
+
+OCI example. Set `platform` to restrict a multi-platform image index; if omitted, all platform manifests in the index are traversed:
+
+```sh
+curl --fail-with-body --user "$GOCACHE_USER" \
+  -H 'Content-Type: application/json' \
+  -d '{"ecosystem":"oci","packages":["docker.io/library/alpine:latest"],"platform":"linux/amd64"}' \
+  "$GOCACHE_URL/api/v1/cache/prefetch"
+```
+
+Supported `ecosystem` values are `apt`, `pacman`, `pip`, and `oci`. APT follows `Pre-Depends` and `Depends` using the selected suite/components and chooses the first alternative present in the selected indexes. Pacman reads each selected repository database and follows dependencies and declared virtual `provides` across the selected repositories. pip follows PyPI `Requires-Dist` metadata; environment markers and extras are not evaluated for a target Python environment, so it may include projects that a particular host would not need. OCI resolves manifests and prefetches image config/layer blobs. This API warms the cache; it does not install packages or act as a full system package-version solver.
+
+A successful response contains `resolved`, `objects_fetched`, and `bytes_fetched`. `bytes_fetched` measures bytes returned by the cache handlers, and therefore includes both cache hits and upstream misses. Unavailable transitive dependencies are listed in `unresolved_dependencies`; failures return an error and any `partial_result` collected before the failure.

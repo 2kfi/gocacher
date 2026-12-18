@@ -7,7 +7,8 @@ COPY gateway/go.mod gateway/go.sum ./gateway/
 RUN cd gateway && go mod download
 COPY OCI ./OCI
 COPY gateway ./gateway
-RUN cd gateway && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gocache ./cmd/gocache
+RUN cd gateway && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gocache ./cmd/gocache \
+    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/gocahcer ./cmd/gocahcer
 
 FROM debian:trixie-slim AS runtime
 ENV DEBIAN_FRONTEND=noninteractive
@@ -20,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && chown -R gocache:gocache /var/lib/regproxy /var/cache/gocache /exports
 
 COPY --from=gateway-build /out/gocache /usr/local/bin/gocache
+COPY --from=gateway-build /out/gocahcer /usr/local/bin/gocahcer
 COPY OCI/regproxy.yaml /etc/gocache/oci.yaml
 COPY gateway/docker/gocache.yaml /etc/gocache/gocache.yaml
 COPY docker/supervisord.conf /etc/supervisor/conf.d/gocache.conf

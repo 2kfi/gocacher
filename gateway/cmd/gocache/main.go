@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/arkan/regproxy/gateway/internal/aptcache"
+	"github.com/arkan/regproxy/gateway/internal/cacheapi"
 	"github.com/arkan/regproxy/gateway/internal/config"
 	"github.com/arkan/regproxy/gateway/internal/gateway"
 	"github.com/arkan/regproxy/gateway/internal/pacman"
@@ -131,10 +132,17 @@ func run() error {
 	}
 	pypiServer.Start(ctx)
 
+	cacheAPI := cacheapi.New(cacheapi.Config{
+		Auth: authn, OCI: registry.Handler(), OCIConfig: ociCfg,
+		APT: aptHandler, APTConfig: cfg.APT, APTPrefix: cfg.APT.Prefix,
+		Pacman: pacmanHandler, PacmanConfig: cfg.Pacman,
+		PyPI: pypiServer, PyPIPrefix: pypiConfig.PublicPrefix,
+	})
 	searchPrefix := pypiConfig.SearchPrefix
 	handler := gateway.New(gateway.Routes{
 		OCI: registry.Handler(), Pacman: pacmanHandler,
 		APT: aptHandler, PyPI: pypiServer, DevPI: pypiServer.SearchHandler(),
+		CacheAPI:  cacheAPI,
 		APTPrefix: cfg.APT.Prefix, PyPIPrefix: pypiConfig.PublicPrefix,
 		DevPIPrefix: searchPrefix,
 	})
