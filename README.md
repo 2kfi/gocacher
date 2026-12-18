@@ -1,16 +1,16 @@
-# gocahcer
+# gocacher
 
 <p align="center">
-  <img src="branding/concepts/gocahcer-logo.svg" alt="gocahcer logo concept" width="390">
+  <img src="branding/concepts/gocacher-logo.svg" alt="gocacher logo concept" width="390">
 </p>
 <p align="center"><strong>One gateway. Your packages. Your infrastructure.</strong></p>
 <p align="center"><sub>Proposed logo concept — pending owner approval.</sub></p>
 
-**gocahcer** is a self-hosted cache gateway for OCI images and APT, Pacman, and PyPI packages. It brings these services together behind one Go gateway, one Docker image, and one public HTTP port.
+**gocacher** is a self-hosted cache gateway for OCI images and APT, Pacman, and PyPI packages. It brings these services together behind one Go gateway, one Docker image, and one public HTTP port.
 
 Use it to put a cache close to your machines and build infrastructure without deploying a separate public service for every package ecosystem.
 
-## Why gocahcer?
+## Why gocacher?
 
 - **One entry point:** OCI, APT, Pacman, and PyPI use the same gateway.
 - **Native Go cache services:** APT, PyPI, and Pacman are implemented in Go; the OCI cache is included in the repository.
@@ -23,7 +23,7 @@ Use it to put a cache close to your machines and build infrastructure without de
 Requirements: Docker Engine with the Docker Compose plugin.
 
 ```sh
-git clone https://github.com/2kfi/gocahcer.git
+git clone https://github.com/2kfi/gocacher.git
 cd gocahcer
 cp .env.example .env
 ```
@@ -288,7 +288,7 @@ APT, PyPI, and Pacman are native Go services built into the gateway. They do not
 Build locally:
 
 ```sh
-git clone https://github.com/2kfi/gocahcer.git
+git clone https://github.com/2kfi/gocacher.git
 cd gocahcer
 docker compose build
 ```
