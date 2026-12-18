@@ -18,10 +18,20 @@ Only the gateway is published on port 8080. Internal daemon ports and metrics re
 
 ## Run with Docker Compose
 
-Start the AIO image:
+Create a host-specific environment file, then start the AIO image:
 
 ```sh
+cp .env.example .env
+# Edit .env: set GOCACHE_PORT, TZ, and the public PyPI origin.
 docker compose up -d --build
+```
+
+The Compose file reads these values from `.env`. In particular, `GOCACHE_PYPI_OUTSIDE_URL` is passed through to the container rather than being replaced with a localhost default. For a reverse-proxy deployment, set it to the externally reachable HTTPS origin, for example:
+
+```dotenv
+GOCACHE_PORT=8080
+TZ=Asia/Amman
+GOCACHE_PYPI_OUTSIDE_URL=https://packages.example.test
 ```
 
 Persistent volumes are created for the OCI store, PyPI cache and search index, native APT object cache, native Pacman object cache, and OCI export output.
@@ -33,14 +43,7 @@ docker compose pull
 docker compose up -d --no-build
 ```
 
-For a reverse-proxy deployment, set the externally visible origin. The PyPI URLs emitted in Simple API pages are rooted at the configured public origin and always resolve back through the gateway:
-
-```sh
-GOCACHE_PYPI_OUTSIDE_URL=https://packages.example.test \
-GOCACHE_PORT=8080 docker compose up -d
-```
-
-`GOCACHE_DEVPI_OUTSIDE_URL` remains accepted during migration for deployments that already set it. It is no longer used to contact devpi; the search UI uses the local `/devpi/` route.
+The default public origin is `http://localhost:<GOCACHE_PORT>`. `GOCACHE_DEVPI_OUTSIDE_URL` remains accepted for legacy configuration compatibility; it is no longer used to contact devpi, and the native search UI is served at the local `/devpi/` route.
 
 Terminate TLS at the reverse proxy and forward requests to the gateway's single HTTP port. Do not publish internal service ports.
 
