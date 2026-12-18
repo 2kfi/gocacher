@@ -2,7 +2,7 @@
 
 > **Document status:** Agent instructions and working brand brief.
 >
-> **Visual identity status:** Undecided. Three hand-authored SVG directions are available in `branding/concepts/`; none is an approved final logo, palette, or design system.
+> **Visual identity status:** The primary gocacher logo and its light-background and symbol-only variants are approved by the owner. The wider product UI palette and typography system remain undecided.
 >
 > **Owner approval is mandatory for major creative decisions.** Agents may research, audit, write proposals, and make reversible low-impact improvements, but must not independently finalize or replace the identity.
 
@@ -69,7 +69,7 @@ Use a recognizable visual idea and a small number of deliberate design elements.
 
 - The product name is **gocacher**. Preserve this exact spelling in all human-facing brand materials.
 - Use lowercase `gocacher` in headings, prose, the wordmark, and user-facing asset filenames unless the owner explicitly approves a case change.
-- The current GitHub repository slug, `gocahcer`, is a typo in the repository name, not the product name. Never copy that typo into brand materials.
+- The GitHub repository slug and product name are both `gocacher`. Preserve this spelling in repository-facing materials.
 - Some existing deployment identifiers and the archive CLI still use the legacy spelling `gocahcer`. Do not change operational identifiers as part of a branding-only change; handle those in a separately tested compatibility migration.
 - Do not invent an expanded name or acronym.
 - CLI commands and configuration identifiers must match the repository exactly.
@@ -115,51 +115,56 @@ Use short paragraphs, descriptive headings, and tables when they help readers co
 
 ## 5. Visual identity and approval status
 
-### Current concept study
+### Approved logo
 
-Four hand-authored, editable SVG directions are available:
+The owner approved the custom **G monogram and lowercase gocacher wordmark** on 18 December 2026. The mark is a restrained open geometric G with a small terminal point. It is intentionally abstract rather than depicting packages, boxes, arrows, clouds, or cache layers.
 
-- `branding/concepts/gocacher-concept-01-junction.svg` — four independent blocks around one shared center.
-- `branding/concepts/gocacher-concept-02-layers.svg` — a compact stack representing reusable cached data.
-- `branding/concepts/gocacher-concept-03-aperture.svg` — four separate corners framing one endpoint.
-- `branding/concepts/gocacher-concept-04-junction-layers.svg` — a combined direction: four package-source nodes feed a central layered cache.
+Canonical editable assets:
 
-The comparison board for the original three options is `branding/concepts/gocacher-logo-concepts.svg`.
+- `branding/gocacher-logo.svg` — primary lockup for dark surfaces.
+- `branding/gocacher-logo-light.svg` — light-surface lockup.
+- `branding/gocacher-mark.svg` — standalone symbol for compact uses.
 
-The combined direction is a response to the owner's request to mix Concepts 1 and 2. All directions remain proposals. The concept study uses provisional colors and type styling solely to make the options readable. Do not treat any option as official or apply it to product surfaces without owner approval.
+Use the light lockup in GitHub's standard light README surface. Use the dark lockup on a suitable dark surface. Use the standalone mark only where the wordmark cannot fit. Preserve the SVG aspect ratio and do not redraw, distort, crop, add effects, or substitute another monogram.
 
-### No final design tokens yet
+### Approved logo colors
 
-No official palette, typeface, icon library, illustration style, or spacing scale is established by this file.
+These values are approved for the logo artwork only:
 
-For exploratory mockups only, use neutral surfaces and a restrained technical style. You may show a proposed palette or type system as part of a design proposal, but label it as provisional. Do not write provisional values into production UI, official assets, or documentation as approved brand tokens.
+| Use | Value |
+| --- | --- |
+| Dark-surface mark accent | `#B6D9D0` |
+| Dark-surface wordmark | `#E8ECEB` |
+| Dark-surface descriptor | `#87938F` |
+| Light-surface mark accent | `#477F73` |
+| Light-surface wordmark | `#202725` |
+| Light-surface descriptor | `#66736F` |
 
-### Design direction to explore
+Approval of these logo colors does **not** establish a complete application or website color system. Product UI tokens, broader brand palette, and typography decisions still require a separate proposal and explicit owner approval.
 
-The intended character is:
+The wordmark uses an editable SVG text element with a system font fallback stack. This does not establish a global UI typeface.
 
-- Functional rather than decorative.
-- Geometric and recognizable at small sizes.
-- Appropriate beside terminal output, configuration examples, and infrastructure diagrams.
-- Legible on both light and dark backgrounds.
-- Distinct from Docker's whale, Kubernetes' wheel, generic cloud symbols, and generic package cubes.
+### Usage requirements
 
-Do not copy another project's logo, wordmark, palette, layout, illustrations, or distinctive visual system.
+- Keep the logo lowercase as `gocacher`.
+- Do not add a slogan to the logo.
+- Maintain clear space around the lockup and preserve its aspect ratio.
+- Use the light variant on white or light README backgrounds and the primary variant on dark backgrounds.
+- Check that the mark remains legible at small sizes before using it as a favicon or repository avatar.
+- Prefer the standalone mark for square contexts; do not squeeze the full lockup into a square.
+- Do not add gradients, shadows, bevels, textures, glows, or extra decorations.
+- Do not change the approved mark geometry, wordmark, logo colors, or lockup without explicit owner approval.
 
-### Logo requirements
+### Identity still to be decided
 
-When preparing a final logo proposal:
+The approved logo is one part of the identity, not a complete design system. The following remain open and must not be inferred from the logo:
 
-- Supply editable SVG source.
-- Include symbol-only and wordmark lockups.
-- Show light-background and dark-background versions.
-- Check legibility at favicon, repository-avatar, README, and website sizes.
-- Preserve clear space and aspect ratio.
-- Do not add shadows, bevels, textures, glows, or extra decorations unless the owner approves them.
-- Do not embed a slogan into the mark.
-- Prefer precise, editable vector construction for logo artwork; use generated imagery only as optional mood exploration, never as the authoritative logo source.
+- Application and website color tokens beyond the logo colors above.
+- Global UI and documentation typography.
+- Iconography, illustration style, spacing scale, and motion.
+- Any new tagline or change to product positioning.
 
-Do not replace or delete an approved logo without explicit approval.
+Agents may implement the approved logo in repository-facing surfaces, including this README, without asking for approval again. Any major extension or replacement of the identity still follows the approval workflow in Section 9.
 
 ---
 
