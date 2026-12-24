@@ -57,15 +57,15 @@ func runExport(args []string) error {
 	if !*noGzip && !strings.HasSuffix(strings.ToLower(*output), ".tar.gz") {
 		return errors.New("gzip export output must end in .tar.gz")
 	}
-	selected := map[string]bool{"oci": true, "apt": true, "pacman": true, "pip": true}
+	selected := map[string]bool{"oci": true, "apt": true, "pacman": true, "pip": true, "gamecdn": true}
 	if flags.NArg() > 0 {
 		selected = make(map[string]bool)
 		for _, name := range flags.Args() {
 			switch name {
-			case "oci", "apt", "pacman", "pip":
+			case "oci", "apt", "pacman", "pip", "gamecdn":
 				selected[name] = true
 			default:
-				return fmt.Errorf("unsupported cache %q; supported caches are oci, apt, pacman and pip", name)
+				return fmt.Errorf("unsupported cache %q; supported caches are oci, apt, pacman, pip and gamecdn", name)
 			}
 		}
 	}
@@ -130,7 +130,7 @@ func runImport(args []string) error {
 		return errors.New("usage: gocahcer import [-config <CONFIG_PATH>] <FILE_PATH>")
 	}
 	components, err := loadComponents(*configPath, map[string]bool{
-		"oci": true, "apt": true, "pacman": true, "pip": true,
+		"oci": true, "apt": true, "pacman": true, "pip": true, "gamecdn": true,
 	})
 	if err != nil {
 		return err
@@ -161,6 +161,7 @@ func loadComponents(configPath string, selected map[string]bool) ([]cachearchive
 		{Name: "apt", Root: cfg.APT.CacheDir},
 		{Name: "pacman", Root: cfg.Pacman.CacheDir},
 		{Name: "pip", Root: cfg.PyPI.CacheDir},
+		{Name: "gamecdn", Root: cfg.GameCDN.CacheDir},
 	}
 	result := make([]cachearchive.Component, 0, len(selected))
 	for _, component := range all {
@@ -175,10 +176,10 @@ func printUsage(out io.Writer) {
 	fmt.Fprintln(out, "gocahcer - portable cache migration")
 	fmt.Fprintln(out, "")
 	fmt.Fprintln(out, "Commands:")
-	fmt.Fprintln(out, "  gocahcer export -o <FILE_NAME.tar.gz> [--no-gz] [oci apt pacman pip]")
+	fmt.Fprintln(out, "  gocahcer export -o <FILE_NAME.tar.gz> [--no-gz] [oci apt pacman pip gamecdn]")
 	fmt.Fprintln(out, "  gocahcer import [-config <CONFIG_PATH>] <FILE_PATH>")
 	fmt.Fprintln(out, "")
-	fmt.Fprintln(out, "Export defaults to all four caches: OCI, APT, Pacman and pip/PyPI.")
+	fmt.Fprintln(out, "Export defaults to all caches: OCI, APT, Pacman, pip/PyPI and game CDN.")
 	fmt.Fprintln(out, "Append cache names after the options to select specific components.")
 	fmt.Fprintln(out, "Use --no-gz with a .tar output filename to skip gzip compression.")
 	fmt.Fprintln(out, "Use -config <PATH> to select the unified gateway configuration.")

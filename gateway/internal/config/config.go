@@ -20,6 +20,8 @@ type Config struct {
 	Pacman Pacman `yaml:"pacman"`
 	APT    APT    `yaml:"apt"`
 	PyPI   PyPI   `yaml:"pypi"`
+	// GameCDN configures the optional native game CDN pull-through cache.
+	GameCDN GameCDN `yaml:"game_cdn"`
 	// DevPI is retained only to read legacy /devpi/ public URL configuration.
 	// It no longer starts or proxies to a devpi process.
 	DevPI PackageProxy `yaml:"devpi"`
@@ -117,6 +119,38 @@ type APT struct {
 	Backend              string                `yaml:"backend"` // removed legacy apt-cacher-ng setting
 }
 
+// GameCDN configures the native disk-backed game CDN pull-through cache
+// (LanCache-inspired transparent caching for allowlisted CDN domains).
+// It is disabled unless Enabled is true.
+type GameCDN struct {
+	Enabled               bool            `yaml:"enabled"`
+	Prefix                string          `yaml:"prefix"`
+	CacheDir              string          `yaml:"cache_dir"`
+	MaxCacheSize          int64           `yaml:"max_cache_size"`
+	MaxObjectSize         int64           `yaml:"max_object_size"` // 0 = unlimited
+	TTL                   CacheDuration   `yaml:"ttl"`
+	StaleIfError          CacheDuration   `yaml:"stale_if_error"`
+	UpstreamTimeout       CacheDuration   `yaml:"upstream_timeout"`
+	DialTimeout           CacheDuration   `yaml:"dial_timeout"`
+	MaxRetries            int             `yaml:"max_retries"`
+	GCInterval            CacheDuration   `yaml:"gc_interval"`
+	AllowPrivateUpstreams bool            `yaml:"allow_private_upstreams"`
+	QueryMode             string          `yaml:"query_mode"` // include | exclude
+	StripQueryParams      []string        `yaml:"strip_query_params"`
+	Domains               []GameCDNDomain `yaml:"domains"`
+	// PurgeToken is read only from GOCACHE_GAMECDN_PURGE_TOKEN, never YAML.
+	PurgeToken string `yaml:"-"`
+}
+
+// GameCDNDomain is one allowlisted game CDN domain rule.
+type GameCDNDomain struct {
+	Host           string        `yaml:"host"`            // suffix rule; "*.example.com" = subdomains only
+	Upstreams      []string      `yaml:"upstreams"`       // failover origins; empty = https://<requested host>
+	CacheNamespace string        `yaml:"cache_namespace"` // default: requested host (isolates per host)
+	QueryMode      string        `yaml:"query_mode"`      // include | exclude; empty = global query_mode
+	TTL            CacheDuration `yaml:"ttl"`             // 0 = global ttl
+}
+
 // PyPI configures the in-process PyPI Simple API mirror and local search index.
 type PyPI struct {
 	// Backend is accepted for old YAML files but intentionally unused.
@@ -197,6 +231,16 @@ func Default() Config {
 			SearchRefreshInterval: "6h", MetadataPerRefresh: 500, Retries: 2,
 		},
 		DevPI: PackageProxy{Prefix: "/devpi/", StripPrefix: true},
+		GameCDN: GameCDN{
+			Prefix: "/gamecdn/", CacheDir: "/var/cache/gocache/gamecdn",
+			MaxCacheSize:    100 * 1024 * 1024 * 1024,
+			TTL:             CacheDuration(8760 * time.Hour),
+			StaleIfError:    CacheDuration(720 * time.Hour),
+			UpstreamTimeout: CacheDuration(30 * time.Minute),
+			DialTimeout:     CacheDuration(10 * time.Second),
+			MaxRetries:      2, GCInterval: CacheDuration(15 * time.Minute),
+			QueryMode: "include",
+		},
 	}
 }
 
@@ -247,6 +291,7 @@ func LoadFile(path string) (Config, error) {
 	if value := os.Getenv("GOCACHE_DEVPI_OUTSIDE_URL"); value != "" {
 		cfg.DevPI.OutsideURL = value
 	}
+	cfg.GameCDN.PurgeToken = os.Getenv("GOCACHE_GAMECDN_PURGE_TOKEN")
 	defaults := Default()
 	if cfg.PyPI.SearchPrefix == defaults.PyPI.SearchPrefix && cfg.DevPI.Prefix != "" && cfg.DevPI.Prefix != defaults.DevPI.Prefix {
 		cfg.PyPI.SearchPrefix = cfg.DevPI.Prefix
@@ -275,6 +320,19 @@ func (c *Config) Validate() error {
 	}
 	if err := validateLegacySearch(c.DevPI); err != nil {
 		return err
+	}
+	if err := validateGameCDN(c.GameCDN); err != nil {
+		return err
+	}
+	if c.GameCDN.Enabled {
+		for _, prefix := range []string{c.PyPI.Prefix, c.PyPI.SearchPrefix, c.DevPI.Prefix} {
+			if prefixesOverlap(c.GameCDN.Prefix, prefix) {
+				return errors.New("game_cdn.prefix must not overlap pypi public or search prefixes")
+			}
+		}
+		if c.APT.Enabled && prefixesOverlap(c.GameCDN.Prefix, c.APT.Prefix) {
+			return errors.New("game_cdn.prefix must not overlap apt.prefix")
+		}
 	}
 	if c.APT.Enabled {
 		for _, prefix := range []string{c.PyPI.Prefix, c.PyPI.SearchPrefix} {
@@ -471,6 +529,87 @@ func safeAPTUpstreamHost(host string) bool {
 			!ip.IsLinkLocalUnicast() && !ip.IsMulticast() && !ip.IsUnspecified()
 	}
 	return strings.Contains(host, ".")
+}
+
+func validateGameCDN(g GameCDN) error {
+	if !g.Enabled {
+		return nil
+	}
+	if err := validatePublicPrefix(g.Prefix); err != nil {
+		return fmt.Errorf("game_cdn.prefix: %w", err)
+	}
+	for _, reserved := range []string{"/v2/", "/pacman/repos/", "/healthz/", "/api/v1/cache/prefetch"} {
+		if prefixesOverlap(g.Prefix, reserved) {
+			return fmt.Errorf("game_cdn.prefix overlaps reserved gateway route %q", reserved)
+		}
+	}
+	if g.CacheDir == "" || !filepath.IsAbs(g.CacheDir) {
+		return errors.New("game_cdn.cache_dir must be an absolute path")
+	}
+	if g.MaxCacheSize <= 0 {
+		return errors.New("game_cdn.max_cache_size must be greater than zero")
+	}
+	if g.MaxObjectSize < 0 {
+		return errors.New("game_cdn.max_object_size must not be negative")
+	}
+	if g.TTL <= 0 || g.UpstreamTimeout <= 0 || g.DialTimeout <= 0 || g.GCInterval <= 0 {
+		return errors.New("game_cdn ttl, upstream_timeout, dial_timeout and gc_interval must be positive")
+	}
+	if g.StaleIfError < 0 {
+		return errors.New("game_cdn.stale_if_error must not be negative")
+	}
+	if g.MaxRetries < 0 || g.MaxRetries > 5 {
+		return errors.New("game_cdn.max_retries must be between 0 and 5")
+	}
+	if g.QueryMode != "include" && g.QueryMode != "exclude" {
+		return errors.New("game_cdn.query_mode must be \"include\" or \"exclude\"")
+	}
+	for _, name := range g.StripQueryParams {
+		if name == "" || strings.ContainsAny(name, " \t&=%") {
+			return fmt.Errorf("game_cdn.strip_query_params contains invalid parameter name %q", name)
+		}
+	}
+	if len(g.Domains) == 0 {
+		return errors.New("game_cdn.domains must contain at least one configured domain")
+	}
+	for _, d := range g.Domains {
+		pattern := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(d.Host), "*."), ".")
+		if !validAPTHostname(pattern) {
+			return fmt.Errorf("game_cdn domain host %q is not a valid hostname pattern", d.Host)
+		}
+		if d.CacheNamespace != "" && !validGameCDNNamespace(d.CacheNamespace) {
+			return fmt.Errorf("game_cdn domain %q has invalid cache_namespace %q", d.Host, d.CacheNamespace)
+		}
+		if d.QueryMode != "" && d.QueryMode != "include" && d.QueryMode != "exclude" {
+			return fmt.Errorf("game_cdn domain %q query_mode must be \"include\" or \"exclude\"", d.Host)
+		}
+		if d.TTL < 0 {
+			return fmt.Errorf("game_cdn domain %q ttl must not be negative", d.Host)
+		}
+		for _, raw := range d.Upstreams {
+			u, err := url.Parse(raw)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+				u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+				return fmt.Errorf("game_cdn domain %q has invalid upstream origin %q", d.Host, raw)
+			}
+			if !g.AllowPrivateUpstreams && !safeAPTUpstreamHost(u.Hostname()) {
+				return fmt.Errorf("game_cdn domain %q contains a prohibited local or private upstream %q", d.Host, u.Hostname())
+			}
+		}
+	}
+	return nil
+}
+
+func validGameCDNNamespace(ns string) bool {
+	if ns == "" || len(ns) > 64 {
+		return false
+	}
+	for _, r := range ns {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.') {
+			return false
+		}
+	}
+	return true
 }
 
 func validatePackageProxy(name string, p PackageProxy) error {

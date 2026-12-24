@@ -60,6 +60,29 @@ apt:
     security.ubuntu.com:
       - http://security.ubuntu.com
 
+# Optional native Go game CDN pull-through cache (LanCache-inspired). Disabled by
+# default. Configure allowlisted domains; requests are cached only for those
+# hosts (Host-header transparent mode or /gamecdn/{host}/... prefix mode).
+# game_cdn:
+#   enabled: true
+#   prefix: /gamecdn/
+#   cache_dir: /var/cache/gocache/gamecdn
+#   max_cache_size: 107374182400
+#   max_object_size: 0        # 0 = unlimited
+#   ttl: 8760h
+#   stale_if_error: 720h
+#   upstream_timeout: 30m
+#   dial_timeout: 10s
+#   max_retries: 2
+#   gc_interval: 15m
+#   query_mode: include       # include | exclude (per-domain override supported)
+#   # strip_query_params: [sig, Signature, token]  # strip unstable params from key
+#   # allow_private_upstreams: false                 # LAN-only mirrors/testing
+#   domains:
+#     - host: lancache.steamcontent.com
+#       # upstreams: [https://lancache.steamcontent.com]  # default: https://<host>
+#       # cache_namespace: steam                          # opt-in cross-host reuse
+
 pypi:
   prefix: /root/pypi/
   search_prefix: /devpi/

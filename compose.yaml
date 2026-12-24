@@ -18,6 +18,7 @@ services:
       - pypi-cache:/var/cache/gocache/pypi
       - apt-cache:/var/cache/gocache/apt
       - pacman-cache:/var/cache/gocache/pacman
+      - gamecdn-cache:/var/cache/gocache/gamecdn
       - oci-exports:/exports
     healthcheck:
       test: ["CMD", "/usr/local/sbin/gocache-healthcheck"]
@@ -31,4 +32,5 @@ volumes:
   pypi-cache:
   apt-cache:
   pacman-cache:
+  gamecdn-cache:
   oci-exports:

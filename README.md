@@ -69,6 +69,7 @@ The route table below is the quickest way to see what the gateway exposes. The f
 | `/devpi/+search.json` | Native Go search index | Programmatic JSON search |
 | `/pacman/repos/{arch}/{repo}/` | Native Go cache in `gateway/internal/pacman/` | Lazy Arch Linux repository mirror with disk-backed package and metadata caching |
 | `/apt/{mirror-host}/{repository-path}` | Native Go APT cache in `gateway/internal/aptcache` | Debian/Ubuntu disk-backed pull-through cache |
+| `/gamecdn/{host}/{path}` and configured game CDN Host headers | Native Go game CDN cache in `gateway/internal/gamecdn` | Optional LanCache-inspired pull-through cache for allowlisted game download domains |
 | `POST /api/v1/cache/prefetch` | Authenticated cache resolver | Resolves and prefetches packages, dependencies, and OCI image layers across all cache backends |
 
 Only the gateway is published on port 8080. Internal daemon ports and metrics remain private.
@@ -91,7 +92,7 @@ TZ=Asia/Amman
 GOCACHE_PYPI_OUTSIDE_URL=https://packages.example.test
 ```
 
-Persistent volumes are created for the OCI store, PyPI cache and search index, native APT object cache, native Pacman object cache, and OCI export output.
+Persistent volumes are created for the OCI store, PyPI cache and search index, native APT object cache, native Pacman object cache, game CDN object cache, and OCI export output.
 
 To use the prebuilt image:
 
@@ -264,6 +265,63 @@ deb https://packages.example.test/apt/security.ubuntu.com/ubuntu noble-security 
 The Go cache streams cache-miss bytes to the client and a bounded temporary file concurrently. Only a complete HTTP 200 object is atomically published. Partial HTTP 206 responses are never treated as full cached objects. GET, HEAD, Range, ETag, Last-Modified, conditional revalidation, concurrent request coalescing, mirror failover, and byte-preserving repository metadata are supported. Responses with unsupported `Vary` behavior are passed through rather than shared across clients.
 
 Metadata, package indexes, and immutable package artifacts have independent TTLs. By-hash paths are classified as indexes. When an origin is unavailable, stale copies may be used only within the configured stale-if-error window; responses requiring revalidation are not served stale. `max_cache_size` accounts for active staged bytes as well as completed objects, while periodic collection expires entries and evicts least-recently-used objects. The native readiness check is `/healthz/apt`.
+
+## Game CDN cache (LanCache-inspired)
+
+gocacher includes an optional native Go pull-through cache for game download CDNs, inspired by LanCache's `monolithic` behavior. It is disabled by default and does not change existing PyPI, Pacman, OCI, or APT behavior.
+
+### Supported behavior
+
+- **Allowlisted domains only.** The request host is matched against configured domain rules (`host` suffix; `*.example.com` = subdomains only). Unconfigured hosts are never proxied.
+- **Two routing modes on the same port.**
+  - *Transparent Host mode:* point a CDN hostname at the gateway (DNS override, like LanCache) and requests are routed by `Host` header.
+  - *Prefix mode:* `GET /gamecdn/{cdn-host}/{path}` fetches `https://{cdn-host}/{path}` (or the configured upstream origin) through the cache.
+- **Caching:** only complete upstream `200` responses are stored. Responses with `Vary`, `Set-Cookie`, `Cache-Control: no-store/private` are not stored. `Cache-Control: no-cache` / `max-age` / `s-maxage` / `Expires` are honored, capped by the configured TTL.
+- **Range / HEAD:** cache fills download the full object once (single upstream GET). Client `Range` and `HEAD` requests are served locally from the cached object via standard content-range handling (including `206` / `416`).
+- **Revalidation:** expired entries with `ETag` or `Last-Modified` are revalidated with `If-None-Match` / `If-Modified-Since`; `304` refreshes metadata without re-downloading the body.
+- **Stale-if-error:** when an upstream fetch fails, an expired-but-within-`stale_if_error` object is served with `Warning: 110` and `X-Gocache-Cache: STALE`.
+- **Concurrency:** identical cache keys are single-flighted (one upstream fetch, concurrent clients wait and then read from cache).
+- **Cache key / isolation:** key = `sha256(namespace \0 path \0 normalized-query)` (query sorted; configured `strip_query_params` removed). By default `namespace` is the requested host, so domains are isolated and cannot collide or leak content across hosts. Set the same `cache_namespace` on domains only when you intentionally want cross-host reuse for identical bytes.
+- **Redirects:** upstream `3xx` redirects are followed (up to 10 hops) and the final `200` is stored under the original request key; the original host remains the isolation boundary.
+- **Invalidation:** `DELETE` with header `X-Gocache-Purge-Token: <token>` removes a cached entry. Purge is disabled unless `GOCACHE_GAMECDN_PURGE_TOKEN` is set.
+- **Observability:** responses include `X-Gocache-Cache: HIT|MISS|REVALIDATED|STALE|BYPASS`. Readiness: `GET /healthz/gamecdn`.
+
+### Configuration
+
+```yaml
+game_cdn:
+  enabled: true
+  prefix: /gamecdn/
+  cache_dir: /var/cache/gocache/gamecdn
+  max_cache_size: 107374182400      # total bytes (LRU eviction)
+  max_object_size: 0                # 0 = unlimited per object
+  ttl: 8760h                        # upper bound; origin Cache-Control/max-age is honored when shorter
+  stale_if_error: 720h
+  upstream_timeout: 30m
+  dial_timeout: 10s
+  max_retries: 2
+  gc_interval: 15m
+  query_mode: include               # include | exclude (per-domain override)
+  # strip_query_params: [sig, Signature, token, expires]
+  # allow_private_upstreams: false  # only for LAN mirrors/tests
+  domains:
+    - host: lancache.steamcontent.com
+      # upstreams: [https://lancache.steamcontent.com]
+      # cache_namespace: steam        # opt-in cross-host reuse (default: requested host)
+      # query_mode: exclude           # per-domain override
+      # ttl: 8760h
+```
+
+Docker: mount a persistent volume at `/var/cache/gocache/gamecdn` (already declared in `compose.yaml` / the image). Set `GOCACHE_GAMECDN_PURGE_TOKEN` only where authenticated purge is needed.
+
+### Limitations / safety notes
+
+- This is a generic HTTP pull-through cache, not a per-launcher protocol emulator. It does **not** claim compatibility with Steam or any specific CDN without real integration tests against that service.
+- HTTPS content cannot be transparently cached on a single HTTP listener; use HTTP CDNs, the `/gamecdn/<host>/...` prefix over your gateway origin, or terminate TLS in front and route by Host as appropriate for your deployment.
+- Default `query_mode: include` is safe for signed/query-varying URLs; it means differently-signed URLs cache separately. For CDNs that use unstable signature query params on otherwise-identical immutable objects, configure `strip_query_params` (or `query_mode: exclude` per domain) only when you are sure the remaining key identifies the same bytes.
+- Upstream targets are validated as public DNS hosts by default (`allow_private_upstreams: false`) to avoid SSRF-style routing. Enable private upstreams only for trusted LAN mirrors.
+- `404/410` responses evict stale entries and are not cached; `5xx/429` trigger retries then stale-if-error/failure.
+- Cache format is local on-disk files (`objects/<sha256>.blob|.json`); changing key policy can orphan old entries until GC collects them.
 
 ### Migration from apt-cacher-ng
 

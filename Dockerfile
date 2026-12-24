@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --system --gid 10001 gocache \
     && useradd --system --uid 10001 --gid gocache --home-dir /var/lib/regproxy --no-create-home gocache \
-    && mkdir -p /var/lib/regproxy /var/cache/gocache/pypi /var/cache/gocache/apt /var/cache/gocache/pacman /exports /etc/gocache \
+    && mkdir -p /var/lib/regproxy /var/cache/gocache/pypi /var/cache/gocache/apt /var/cache/gocache/pacman /var/cache/gocache/gamecdn /exports /etc/gocache \
     && chown -R gocache:gocache /var/lib/regproxy /var/cache/gocache /exports
 
 COPY --from=gateway-build /out/gocache /usr/local/bin/gocache
@@ -30,7 +30,7 @@ COPY docker/healthcheck-native.sh /usr/local/sbin/gocache-healthcheck
 
 RUN chmod 0755 /usr/local/sbin/gocache-entrypoint /usr/local/sbin/gocache-healthcheck
 
-VOLUME ["/var/lib/regproxy", "/var/cache/gocache/pypi", "/var/cache/gocache/apt", "/var/cache/gocache/pacman", "/exports"]
+VOLUME ["/var/lib/regproxy", "/var/cache/gocache/pypi", "/var/cache/gocache/apt", "/var/cache/gocache/pacman", "/var/cache/gocache/gamecdn", "/exports"]
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \

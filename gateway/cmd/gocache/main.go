@@ -17,6 +17,7 @@ import (
 	"github.com/arkan/regproxy/gateway/internal/aptcache"
 	"github.com/arkan/regproxy/gateway/internal/cacheapi"
 	"github.com/arkan/regproxy/gateway/internal/config"
+	"github.com/arkan/regproxy/gateway/internal/gamecdn"
 	"github.com/arkan/regproxy/gateway/internal/gateway"
 	"github.com/arkan/regproxy/gateway/internal/pacman"
 	nativepypi "github.com/arkan/regproxy/gateway/internal/pypi"
@@ -122,6 +123,40 @@ func run() error {
 		aptHandler = aptCache
 	}
 
+	var gameCDNHandler http.Handler
+	var gameCDNCache *gamecdn.Handler
+	if cfg.GameCDN.Enabled {
+		domains := make([]gamecdn.Domain, 0, len(cfg.GameCDN.Domains))
+		for _, d := range cfg.GameCDN.Domains {
+			domains = append(domains, gamecdn.Domain{
+				Host: d.Host, Upstreams: append([]string(nil), d.Upstreams...),
+				Namespace: d.CacheNamespace, QueryMode: d.QueryMode,
+				TTL: time.Duration(d.TTL),
+			})
+		}
+		gameCDNCache, err = gamecdn.New(gamecdn.Config{
+			Prefix: cfg.GameCDN.Prefix, CacheDir: cfg.GameCDN.CacheDir,
+			MaxCacheSize: cfg.GameCDN.MaxCacheSize, MaxObjectSize: cfg.GameCDN.MaxObjectSize,
+			TTL: time.Duration(cfg.GameCDN.TTL), StaleIfError: time.Duration(cfg.GameCDN.StaleIfError),
+			UpstreamTimeout:  time.Duration(cfg.GameCDN.UpstreamTimeout),
+			DialTimeout:      time.Duration(cfg.GameCDN.DialTimeout),
+			MaxRetries:       cfg.GameCDN.MaxRetries,
+			GCInterval:       time.Duration(cfg.GameCDN.GCInterval),
+			AllowPrivate:     cfg.GameCDN.AllowPrivateUpstreams,
+			QueryMode:        cfg.GameCDN.QueryMode,
+			StripQueryParams: append([]string(nil), cfg.GameCDN.StripQueryParams...),
+			PurgeToken:       cfg.GameCDN.PurgeToken,
+			Domains:          domains,
+		})
+		if err != nil {
+			return fmt.Errorf("configure native game CDN cache: %w", err)
+		}
+		gameCDNHandler = gameCDNCache
+		go gameCDNCache.RunGC(ctx)
+		slog.Info("native game CDN cache enabled", "cache_dir", cfg.GameCDN.CacheDir,
+			"max_cache_size", cfg.GameCDN.MaxCacheSize, "domains", len(domains))
+	}
+
 	pypiConfig, err := nativePyPIConfig(cfg)
 	if err != nil {
 		return err
@@ -139,12 +174,18 @@ func run() error {
 		PyPI: pypiServer, PyPIPrefix: pypiConfig.PublicPrefix,
 	})
 	searchPrefix := pypiConfig.SearchPrefix
+	var gameCDNMatch func(string) bool
+	if gameCDNCache != nil {
+		gameCDNMatch = gameCDNCache.MatchHost
+	}
 	handler := gateway.New(gateway.Routes{
 		OCI: registry.Handler(), Pacman: pacmanHandler,
 		APT: aptHandler, PyPI: pypiServer, DevPI: pypiServer.SearchHandler(),
 		CacheAPI:  cacheAPI,
+		GameCDN:   gameCDNHandler,
 		APTPrefix: cfg.APT.Prefix, PyPIPrefix: pypiConfig.PublicPrefix,
-		DevPIPrefix: searchPrefix,
+		DevPIPrefix: searchPrefix, GameCDNPrefix: cfg.GameCDN.Prefix,
+		GameCDNHostMatch: gameCDNMatch,
 	})
 
 	if aptCache != nil {

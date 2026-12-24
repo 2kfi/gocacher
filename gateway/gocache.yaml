@@ -59,6 +59,23 @@ pacman:
 #     security.debian.org:
 #       - https://security.debian.org
 
+# Optional native Go game CDN pull-through cache (LanCache-inspired). Disabled by
+# default. Only configured domains are proxied/cached.
+# game_cdn:
+#   enabled: true
+#   prefix: /gamecdn/
+#   cache_dir: ./data/gamecdn-cache
+#   max_cache_size: 107374182400
+#   ttl: 8760h
+#   stale_if_error: 720h
+#   upstream_timeout: 30m
+#   dial_timeout: 10s
+#   max_retries: 2
+#   gc_interval: 15m
+#   query_mode: include
+#   domains:
+#     - host: lancache.steamcontent.com
+
 # Native Go PyPI mirror and package search. The legacy /devpi/+search
 # route is served by the local search index; no devpi process is required.
 pypi:

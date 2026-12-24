@@ -98,3 +98,43 @@ func TestAPTReadinessEndpoint(t *testing.T) {
 		})
 	}
 }
+func TestGameCDNDispatchAndHealth(t *testing.T) {
+	makeHandler := func(name string) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("X-Backend", name)
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
+	game := makeHandler("gamecdn")
+	h := New(Routes{
+		OCI: makeHandler("oci"), Pacman: makeHandler("pacman"), APT: makeHandler("apt"),
+		PyPI: makeHandler("pypi"), DevPI: makeHandler("devpi"),
+		GameCDN: game, GameCDNPrefix: "/gamecdn/",
+		GameCDNHostMatch: func(host string) bool { return host == "cdn.example.test" },
+	})
+	for _, test := range []struct{ name, target, host, want string }{
+		{"prefix", "http://cache/gamecdn/cdn.example.test/file.bin", "cache", "gamecdn"},
+		{"host-mode", "http://cdn.example.test/launcher/file.bin", "cdn.example.test", "gamecdn"},
+		{"oci-still-wins", "http://cache/v2/", "cache", "oci"},
+	} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, test.target, nil)
+		req.Host = test.host
+		h.ServeHTTP(rec, req)
+		if got := rec.Header().Get("X-Backend"); got != test.want {
+			t.Fatalf("%s: backend=%q want %q", test.name, got, test.want)
+		}
+	}
+	// health
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://cache/healthz/gamecdn", nil))
+	if rec.Code != http.StatusServiceUnavailable { // no Ready() impl on plain handler
+		t.Fatalf("healthz/gamecdn without Ready: %d", rec.Code)
+	}
+	h2 := New(Routes{GameCDN: aptReadyHandler{}})
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://cache/healthz/gamecdn", nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("healthz/gamecdn ready: %d", rec.Code)
+	}
+}

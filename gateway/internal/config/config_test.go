@@ -311,3 +311,70 @@ func validConfig() Config {
 	}
 	return cfg
 }
+
+func TestValidateGameCDN(t *testing.T) {
+	base := validConfig()
+	base.GameCDN = GameCDN{
+		Enabled: true, Prefix: "/gamecdn/", CacheDir: "/var/cache/gocache/gamecdn",
+		MaxCacheSize: 1024, TTL: CacheDuration(time.Hour), StaleIfError: CacheDuration(time.Minute),
+		UpstreamTimeout: CacheDuration(time.Second), DialTimeout: CacheDuration(time.Second),
+		GCInterval: CacheDuration(time.Minute), QueryMode: "include",
+		Domains: []GameCDNDomain{{Host: "cdn.example.test", Upstreams: []string{"https://origin.example.test"}}},
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("valid gamecdn config rejected: %v", err)
+	}
+
+	t.Run("reserved prefix", func(t *testing.T) {
+		cfg := base
+		cfg.GameCDN.Prefix = "/v2/"
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "reserved") {
+			t.Fatalf("expected reserved route error, got %v", err)
+		}
+	})
+	t.Run("overlap apt", func(t *testing.T) {
+		cfg := base
+		cfg.APT = validAPT()
+		cfg.GameCDN.Prefix = cfg.APT.Prefix
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "overlap") {
+			t.Fatalf("expected overlap error, got %v", err)
+		}
+	})
+	t.Run("bad host", func(t *testing.T) {
+		cfg := base
+		cfg.GameCDN.Domains = []GameCDNDomain{{Host: "http://bad"}}
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("expected invalid host error")
+		}
+	})
+	t.Run("private upstream rejected by default", func(t *testing.T) {
+		cfg := base
+		cfg.GameCDN.Domains = []GameCDNDomain{{Host: "cdn.example.test", Upstreams: []string{"http://127.0.0.1:8080"}}}
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("expected private upstream error")
+		}
+	})
+	t.Run("private upstream allowed when opted in", func(t *testing.T) {
+		cfg := base
+		cfg.GameCDN.AllowPrivateUpstreams = true
+		cfg.GameCDN.Domains = []GameCDNDomain{{Host: "cdn.example.test", Upstreams: []string{"http://127.0.0.1:8080"}}}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+	t.Run("invalid query mode", func(t *testing.T) {
+		cfg := base
+		cfg.GameCDN.QueryMode = "maybe"
+		if err := cfg.Validate(); err == nil {
+			t.Fatal("expected query_mode error")
+		}
+	})
+	t.Run("disabled requires no domains", func(t *testing.T) {
+		cfg := validConfig()
+		cfg.GameCDN.Enabled = false
+		cfg.GameCDN.Domains = nil
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("disabled gamecdn should not validate domains: %v", err)
+		}
+	})
+}
